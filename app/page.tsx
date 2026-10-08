@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { Card, Layer, MasterDimensionsConfig, PriorityMapData, ViewMode, TimeCommitmentConfig } from "@/types/priorityMap";
+import { Card, DeadlineHistoryEntry, Layer, MasterDimensionsConfig, PriorityMapData, ViewMode, TimeCommitmentConfig } from "@/types/priorityMap";
 import { INITIAL_PRIORITY_DATA } from "@/lib/initialData";
 import {
   DEFAULT_MASTER_CONFIG,
@@ -10,7 +10,7 @@ import {
   saveMasterConfig,
   savePriorityMapData
 } from "@/lib/storage";
-import { positionTopRight, resizeForViewMode, setAlwaysOnTop, setSkipTaskbar, setMinimizable, enableAutostart } from "@/lib/tauriBridge";
+import { positionTopRight, resizeForViewMode, setAlwaysOnTop, setAlwaysOnBottom, setSkipTaskbar, setMinimizable, enableAutostart } from "@/lib/tauriBridge";
 import { setCardDailyCompletion, syncDailyLogOnStartup } from "@/lib/dailyLog";
 import { getThemeConfig, resolveWindowShellStyle } from "@/lib/theme";
 import {
@@ -86,9 +86,10 @@ export default function PriorityMapApp() {
     // Position window to top-right corner of screen by default
     positionTopRight();
 
-    // Desktop widget mode: hide from taskbar & make immune to minimize-all gestures
+    // Desktop widget mode: hide from taskbar & stay at back of screen behind other windows
     setSkipTaskbar(true);
     setMinimizable(false);
+    setAlwaysOnBottom(true);
 
     // Launch widget on system startup
     enableAutostart();
@@ -204,12 +205,19 @@ export default function PriorityMapApp() {
     showToast(nextMode === "expanded" ? "Expanded to Kanban View" : "Compact Widget View");
   };
 
-  // Always on top toggle
+  // Always on top / stay at back toggle
   const handleToggleAlwaysOnTop = async () => {
     const nextVal = !isPinned;
     setIsPinned(nextVal);
-    await setAlwaysOnTop(nextVal);
-    showToast(nextVal ? "Pinned Always on Top" : "Unpinned Window");
+    if (nextVal) {
+      await setAlwaysOnBottom(false);
+      await setAlwaysOnTop(true);
+      showToast("Pinned Always on Top");
+    } else {
+      await setAlwaysOnTop(false);
+      await setAlwaysOnBottom(true);
+      showToast("Set to Stay at Back (Behind other windows)");
+    }
   };
 
   // Card Operations: Complete / Incomplete
@@ -537,6 +545,33 @@ export default function PriorityMapApp() {
     showToast(`Deadline extended: ${newDeadline}`);
   };
 
+  // Delete Deadline Trail Milestone
+  const handleDeleteDeadlinePoint = (
+    cardId: string,
+    entryToDelete: DeadlineHistoryEntry
+  ) => {
+    updateDataAndPersist((prev) => ({
+      layers: prev.layers.map((layer) => ({
+        ...layer,
+        cards: layer.cards.map((card) => {
+          if (card.id !== cardId) return card;
+          const newHistory = (card.deadline_history || []).filter(
+            (entry) =>
+              !(
+                entry.created_on === entryToDelete.created_on &&
+                entry.deadline === entryToDelete.deadline
+              )
+          );
+          return {
+            ...card,
+            deadline_history: newHistory
+          };
+        })
+      }))
+    }));
+    showToast("Deadline milestone deleted");
+  };
+
   // Drag and drop cards
   // Rule: moving a card to first position sets it as active
   const handleDragStartCard = (e: React.DragEvent, layerId: string, cardId: string) => {
@@ -822,6 +857,7 @@ export default function PriorityMapApp() {
                 setIsAddCardOpen(true);
               }}
               onToggleViewMode={handleToggleViewMode}
+              onDeleteDeadlinePoint={handleDeleteDeadlinePoint}
             />
           </div>
         ) : (
@@ -851,6 +887,7 @@ export default function PriorityMapApp() {
             onDragOverCard={handleDragOverCard}
             onDropOnCard={handleDropOnCard}
             onDropOnLayer={handleDropOnLayer}
+            onDeleteDeadlinePoint={handleDeleteDeadlinePoint}
           />
         )}
 

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Card, Layer, MasterDimensionsConfig } from "@/types/priorityMap";
+import { Card, DeadlineHistoryEntry, Layer, MasterDimensionsConfig } from "@/types/priorityMap";
 import { GoalCard } from "./GoalCard";
 import { getThemeConfig } from "@/lib/theme";
 import { parseTimeCommitment } from "@/lib/timeCommitment";
@@ -28,6 +28,7 @@ interface ExpandedViewProps {
   onDragOverCard: (e: React.DragEvent, cardId: string) => void;
   onDropOnCard: (e: React.DragEvent, targetLayerId: string, targetCardId: string) => void;
   onDropOnLayer: (e: React.DragEvent, targetLayerId: string) => void;
+  onDeleteDeadlinePoint?: (cardId: string, entry: DeadlineHistoryEntry) => void;
 }
 
 export const ExpandedView: React.FC<ExpandedViewProps> = ({
@@ -50,7 +51,8 @@ export const ExpandedView: React.FC<ExpandedViewProps> = ({
   onDragStartCard,
   onDragOverCard,
   onDropOnCard,
-  onDropOnLayer
+  onDropOnLayer,
+  onDeleteDeadlinePoint
 }) => {
   const themeConfig = getThemeConfig(masterConfig.themePreset);
   const [activeLayerMenu, setActiveLayerMenu] = useState<string | null>(null);
@@ -337,6 +339,7 @@ export const ExpandedView: React.FC<ExpandedViewProps> = ({
                         onDropOnCard={onDropOnCard}
                         compact={false}
                         themePreset={masterConfig.themePreset}
+                        onDeleteDeadlinePoint={onDeleteDeadlinePoint}
                       />
                     </div>
                   );

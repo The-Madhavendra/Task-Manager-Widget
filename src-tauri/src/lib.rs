@@ -13,8 +13,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
+                let _ = window.set_always_on_bottom(true);
             }
         }))
         .setup(|app| {
@@ -53,10 +52,11 @@ println!(
             }
 
             // ---------------------------------------------------------
-            // HIDE FROM WINDOWS TASKBAR
+            // HIDE FROM WINDOWS TASKBAR & STAY AT BACK (DESKTOP WIDGET)
             // ---------------------------------------------------------
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_skip_taskbar(true);
+                let _ = window.set_always_on_bottom(true);
             }
 
             // ---------------------------------------------------------
@@ -95,7 +95,7 @@ println!(
                                             let _ = window.hide();
                                         } else {
                                             let _ = window.show();
-                                            let _ = window.set_focus();
+                                            let _ = window.set_always_on_bottom(true);
                                         }
                                     }
                                 }
@@ -129,7 +129,7 @@ println!(
                                         let _ = window.hide();
                                     } else {
                                         let _ = window.show();
-                                        let _ = window.set_focus();
+                                        let _ = window.set_always_on_bottom(true);
                                     }
                                 }
                             }

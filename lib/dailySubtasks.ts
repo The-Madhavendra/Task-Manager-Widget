@@ -1,6 +1,7 @@
-import { DailySubtask, DailySubtasksData } from "@/types/priorityMap";
+import { DailySubtask, PersistentSubtasksData, DailySubtasksData } from "@/types/priorityMap";
 
 export const DAILY_SUBTASKS_STORAGE_KEY = "task_manager_daily_subtasks_v1";
+export const DELETED_SUBTASKS_STORAGE_KEY = "task_manager_deleted_subtasks_v1";
 
 /**
  * Returns today's date formatted as YYYY-MM-DD using local time
@@ -10,19 +11,6 @@ export function getTodayDateKey(): string {
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-/**
- * Returns yesterday's date formatted as YYYY-MM-DD
- */
-export function getYesterdayDateKey(todayStr: string = getTodayDateKey()): string {
-  const [y, m, d] = todayStr.split("-").map(Number);
-  const date = new Date(y, m - 1, d);
-  date.setDate(date.getDate() - 1);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
 
@@ -44,41 +32,118 @@ export function formatFriendlyDate(dateStr: string): string {
 }
 
 /**
- * Load all daily subtasks from localStorage
+ * Formats an ISO date string into short readable format, e.g. "Oct 8"
+ */
+export function formatTaskDate(isoDateStr?: string): string {
+  if (!isoDateStr) return "";
+  try {
+    const d = new Date(isoDateStr);
+    if (isNaN(d.getTime())) return "";
+    return d.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric"
+    });
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Records deleted task to permanent audit log with deletedAt timestamp
+ */
+export function recordDeletedSubtask(task: DailySubtask): void {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = localStorage.getItem(DELETED_SUBTASKS_STORAGE_KEY);
+    const list: Array<DailySubtask & { deletedAt: string }> = raw ? JSON.parse(raw) : [];
+    list.push({
+      ...task,
+      deletedAt: new Date().toISOString()
+    });
+    localStorage.setItem(DELETED_SUBTASKS_STORAGE_KEY, JSON.stringify(list, null, 2));
+  } catch (err) {
+    console.warn("Failed to record deleted subtask:", err);
+  }
+}
+
+/**
+ * Load all subtasks from localStorage.
+ * Automatically migrates legacy date-keyed maps `{ [date]: { [layerId]: subtasks } }`
+ * into a single persistent per-layer map `{ [layerId]: subtasks }` so tasks persist daily.
  */
 export function loadAllDailySubtasks(): DailySubtasksData {
   if (typeof window === "undefined") return {};
   try {
     const raw = localStorage.getItem(DAILY_SUBTASKS_STORAGE_KEY);
     if (!raw) return {};
-    return JSON.parse(raw) as DailySubtasksData;
+    const parsed = JSON.parse(raw);
+
+    // Detect if legacy date-keyed format
+    const isLegacyDateFormat = Object.keys(parsed).some((k) => /^\d{4}-\d{2}-\d{2}$/.test(k));
+    if (isLegacyDateFormat) {
+      const merged: PersistentSubtasksData = {};
+      for (const dateKey of Object.keys(parsed)) {
+        const layerMap = parsed[dateKey];
+        if (layerMap && typeof layerMap === "object") {
+          for (const layerId of Object.keys(layerMap)) {
+            if (!merged[layerId]) merged[layerId] = [];
+            const existingIds = new Set(merged[layerId].map((t) => t.id));
+            const tasks = Array.isArray(layerMap[layerId]) ? layerMap[layerId] : [];
+            for (const t of tasks) {
+              if (!existingIds.has(t.id)) {
+                merged[layerId].push({
+                  ...t,
+                  createdAt: t.createdAt || new Date().toISOString()
+                });
+                existingIds.add(t.id);
+              }
+            }
+          }
+        }
+      }
+      saveAllDailySubtasks(merged);
+      return merged;
+    }
+
+    return parsed as DailySubtasksData;
   } catch (err) {
-    console.warn("Failed to load daily subtasks from storage:", err);
+    console.warn("Failed to load subtasks from storage:", err);
     return {};
   }
 }
 
 /**
- * Save all daily subtasks to localStorage
+ * Save all persistent subtasks to localStorage
  */
 export function saveAllDailySubtasks(data: DailySubtasksData): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(DAILY_SUBTASKS_STORAGE_KEY, JSON.stringify(data, null, 2));
   } catch (err) {
-    console.error("Failed to save daily subtasks to storage:", err);
+    console.error("Failed to save subtasks to storage:", err);
   }
 }
 
 /**
- * Get the subtask list for a specific date and layer
+ * Get the persistent subtask list for a layer.
+ * Compatible with either (data, layerId) or (data, date, layerId).
+ * Returns uncompleted tasks followed by completed tasks sorted by completion time.
  */
 export function getDailySubtasks(
   data: DailySubtasksData,
-  date: string,
-  layerId: string
+  arg2: string,
+  arg3?: string
 ): DailySubtask[] {
-  const tasks = data[date]?.[layerId] || [];
+  // Support both (data, layerId) and (data, date, layerId)
+  const layerId = arg3 ? arg3 : arg2;
+  const directTasks = (data as any)[layerId];
+  const legacyTasks = (data as any)[arg2]?.[layerId];
+  const tasks: DailySubtask[] = Array.isArray(directTasks)
+    ? directTasks
+    : Array.isArray(legacyTasks)
+    ? legacyTasks
+    : [];
+
   const uncompleted = tasks.filter((t) => !t.completed);
   const completed = tasks
     .filter((t) => t.completed)
@@ -87,18 +152,23 @@ export function getDailySubtasks(
       const timeB = b.completedAt ? new Date(b.completedAt).getTime() : 0;
       return timeB - timeA;
     });
+
   return [...uncompleted, ...completed];
 }
 
 /**
- * Add a new daily subtask for a layer on a given date
+ * Add a new persistent subtask for a layer with creation timestamp
  */
 export function addDailySubtask(
   prevData: DailySubtasksData,
-  date: string,
-  layerId: string,
-  text: string
+  arg2: string,
+  arg3: string,
+  arg4?: string
 ): { updatedData: DailySubtasksData; newSubtask: DailySubtask } {
+  // Support (prev, layerId, text) or (prev, date, layerId, text)
+  const layerId = arg4 !== undefined ? arg3 : arg2;
+  const text = arg4 !== undefined ? arg4 : arg3;
+
   const newSubtask: DailySubtask = {
     id: `subtask-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
     text: text.trim(),
@@ -106,14 +176,15 @@ export function addDailySubtask(
     createdAt: new Date().toISOString()
   };
 
-  const updatedDateMap = { ...(prevData[date] || {}) };
-  const currentLayerTasks = [...(updatedDateMap[layerId] || [])];
+  const currentLayerTasks = Array.isArray((prevData as any)[layerId])
+    ? [...(prevData as any)[layerId]]
+    : [];
+
   currentLayerTasks.push(newSubtask);
-  updatedDateMap[layerId] = currentLayerTasks;
 
   const updatedData: DailySubtasksData = {
     ...prevData,
-    [date]: updatedDateMap
+    [layerId]: currentLayerTasks
   };
 
   saveAllDailySubtasks(updatedData);
@@ -121,16 +192,21 @@ export function addDailySubtask(
 }
 
 /**
- * Toggle completion of a daily subtask
+ * Toggle completion of a persistent subtask with completion timestamp
  */
 export function toggleDailySubtask(
   prevData: DailySubtasksData,
-  date: string,
-  layerId: string,
-  subtaskId: string
+  arg2: string,
+  arg3: string,
+  arg4?: string
 ): { updatedData: DailySubtasksData; completed: boolean } {
-  const updatedDateMap = { ...(prevData[date] || {}) };
-  const currentLayerTasks = [...(updatedDateMap[layerId] || [])];
+  // Support (prev, layerId, subtaskId) or (prev, date, layerId, subtaskId)
+  const layerId = arg4 !== undefined ? arg3 : arg2;
+  const subtaskId = arg4 !== undefined ? arg4 : arg3;
+
+  const currentLayerTasks: DailySubtask[] = Array.isArray((prevData as any)[layerId])
+    ? [...(prevData as any)[layerId]]
+    : [];
 
   let completed = false;
   const updatedTasks = currentLayerTasks.map((t) => {
@@ -146,10 +222,9 @@ export function toggleDailySubtask(
     return t;
   });
 
-  updatedDateMap[layerId] = updatedTasks;
   const updatedData: DailySubtasksData = {
     ...prevData,
-    [date]: updatedDateMap
+    [layerId]: updatedTasks
   };
 
   saveAllDailySubtasks(updatedData);
@@ -157,21 +232,31 @@ export function toggleDailySubtask(
 }
 
 /**
- * Delete a daily subtask
+ * Delete a persistent subtask, recording deletion timestamp in audit history
  */
 export function deleteDailySubtask(
   prevData: DailySubtasksData,
-  date: string,
-  layerId: string,
-  subtaskId: string
+  arg2: string,
+  arg3: string,
+  arg4?: string
 ): DailySubtasksData {
-  const updatedDateMap = { ...(prevData[date] || {}) };
-  const currentLayerTasks = [...(updatedDateMap[layerId] || [])];
+  // Support (prev, layerId, subtaskId) or (prev, date, layerId, subtaskId)
+  const layerId = arg4 !== undefined ? arg3 : arg2;
+  const subtaskId = arg4 !== undefined ? arg4 : arg3;
 
-  updatedDateMap[layerId] = currentLayerTasks.filter((t) => t.id !== subtaskId);
+  const currentLayerTasks: DailySubtask[] = Array.isArray((prevData as any)[layerId])
+    ? [...(prevData as any)[layerId]]
+    : [];
+
+  const targetTask = currentLayerTasks.find((t) => t.id === subtaskId);
+  if (targetTask) {
+    recordDeletedSubtask(targetTask);
+  }
+
+  const updatedTasks = currentLayerTasks.filter((t) => t.id !== subtaskId);
   const updatedData: DailySubtasksData = {
     ...prevData,
-    [date]: updatedDateMap
+    [layerId]: updatedTasks
   };
 
   saveAllDailySubtasks(updatedData);
@@ -179,69 +264,25 @@ export function deleteDailySubtask(
 }
 
 /**
- * Rollover incomplete subtasks from yesterday to today
+ * Legacy compatibility stub
+ */
+export function getYesterdayDateKey(todayStr: string = getTodayDateKey()): string {
+  const [y, m, d] = todayStr.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  date.setDate(date.getDate() - 1);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Legacy compatibility stub
  */
 export function rolloverYesterdaySubtasks(
   prevData: DailySubtasksData,
-  todayStr: string,
-  layerId: string
+  _todayStr: string,
+  _layerId: string
 ): DailySubtasksData {
-  const yesterdayStr = getYesterdayDateKey(todayStr);
-  const yesterdayTasks = prevData[yesterdayStr]?.[layerId] || [];
-  const uncompletedYesterday = yesterdayTasks.filter((t) => !t.completed);
-
-  if (uncompletedYesterday.length === 0) return prevData;
-
-  const updatedDateMap = { ...(prevData[todayStr] || {}) };
-  const currentTodayTasks = [...(updatedDateMap[layerId] || [])];
-
-  // Avoid duplicates if text matches
-  const existingTexts = new Set(currentTodayTasks.map((t) => t.text.toLowerCase()));
-  const tasksToCopy = uncompletedYesterday
-    .filter((t) => !existingTexts.has(t.text.toLowerCase()))
-    .map((t) => ({
-      id: `subtask-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      text: t.text,
-      completed: false,
-      createdAt: new Date().toISOString()
-    }));
-
-  if (tasksToCopy.length === 0) return prevData;
-
-  updatedDateMap[layerId] = [...currentTodayTasks, ...tasksToCopy];
-  const updatedData: DailySubtasksData = {
-    ...prevData,
-    [todayStr]: updatedDateMap
-  };
-
-  saveAllDailySubtasks(updatedData);
-  return updatedData;
-}
-
-/**
- * Move a completed subtask to the end (bottom) of the layer subtask list
- */
-export function moveSubtaskToBottom(
-  prevData: DailySubtasksData,
-  date: string,
-  layerId: string,
-  subtaskId: string
-): DailySubtasksData {
-  const updatedDateMap = { ...(prevData[date] || {}) };
-  const currentLayerTasks = [...(updatedDateMap[layerId] || [])];
-
-  const targetIdx = currentLayerTasks.findIndex((t) => t.id === subtaskId);
-  if (targetIdx === -1) return prevData;
-
-  const [target] = currentLayerTasks.splice(targetIdx, 1);
-  currentLayerTasks.push(target);
-
-  updatedDateMap[layerId] = currentLayerTasks;
-  const updatedData: DailySubtasksData = {
-    ...prevData,
-    [date]: updatedDateMap
-  };
-
-  saveAllDailySubtasks(updatedData);
-  return updatedData;
+  return prevData;
 }

@@ -149,7 +149,8 @@ export const AddCardModal: React.FC<AddCardModalProps> = ({
                 type="date"
                 value={deadline}
                 onChange={(e) => setDeadline(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-mono"
+                style={{ colorScheme: "dark" }}
+                className="w-full px-2.5 py-1.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-200 text-xs font-mono cursor-pointer"
               />
               <input
                 type="text"

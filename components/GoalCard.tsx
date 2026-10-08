@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
-import { Card, CompletedStampConfig, Layer } from "@/types/priorityMap";
+import { Card, CompletedStampConfig, DeadlineHistoryEntry, Layer } from "@/types/priorityMap";
 import { DeadlineTrail } from "./DeadlineTrail";
 import { CircularTimer } from "./CircularTimer";
 
@@ -29,6 +29,7 @@ interface GoalCardProps {
   onDropOnCard: (e: React.DragEvent, targetLayerId: string, targetCardId: string) => void;
   compact?: boolean;
   themePreset?: import("@/types/priorityMap").WidgetThemePreset;
+  onDeleteDeadlinePoint?: (cardId: string, entry: DeadlineHistoryEntry) => void;
 }
 
 export const GoalCard: React.FC<GoalCardProps> = ({
@@ -53,7 +54,8 @@ export const GoalCard: React.FC<GoalCardProps> = ({
   onDragOverCard,
   onDropOnCard,
   compact = false,
-  themePreset = "floating"
+  themePreset = "floating",
+  onDeleteDeadlinePoint
 }) => {
   const [showMenu, setShowMenu] = useState(false);
   const [isDragTarget, setIsDragTarget] = useState(false);
@@ -310,7 +312,7 @@ export const GoalCard: React.FC<GoalCardProps> = ({
           <svg className="w-3.5 h-3.5 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
           </svg>
-          <span>Extend Deadline</span>
+          <span>{(card.deadline_history && card.deadline_history.length > 0) ? "Extend Deadline" : "Add Deadline"}</span>
         </button>
 
         {/* Transfer to another layer */}
@@ -405,10 +407,10 @@ export const GoalCard: React.FC<GoalCardProps> = ({
             />
           )}
 
-          {/* Horizontal Flex Container: [ CircularTimer ] [ Card Content ] */}
-          <div className="flex items-center gap-3 relative z-10 w-full">
-            {/* Circular Timer: Fixed 56x56 in all states */}
-            <div className="flex items-center justify-center flex-shrink-0 self-center">
+          {/* Horizontal Flex Container: [ CircularTimer ] [ Card Content ] - items-start ensures timer is rock solid and never shifts */}
+          <div className="flex items-start gap-3 relative z-10 w-full">
+            {/* Circular Timer: Fixed 68x68 in all states */}
+            <div className="flex items-center justify-center flex-shrink-0 self-start pt-0.5">
               <CircularTimer
                 card={card}
                 layer={layer}
@@ -466,15 +468,19 @@ export const GoalCard: React.FC<GoalCardProps> = ({
                   </svg>
                 </button>
               </div>
-
-              {/* Compact Deadline */}
-              <DeadlineTrail
-                card={card}
-                layerColor={layer.color}
-                onOpenExtendModal={onOpenExtendModal}
-                compact={true}
-              />
             </div>
+          </div>
+
+          {/* Compact Deadline & Trail: Positioned slightly below the play button & spans across the entire project card */}
+          <div className="mt-2 w-full">
+            <DeadlineTrail
+              card={card}
+              layerColor={layer.color}
+              onOpenExtendModal={onOpenExtendModal}
+              compact={true}
+              onToggleComplete={() => onToggleComplete(layer.id, card.id)}
+              onDeleteDeadlinePoint={(entry) => onDeleteDeadlinePoint?.(card.id, entry)}
+            />
           </div>
         </div>
 
@@ -598,6 +604,8 @@ export const GoalCard: React.FC<GoalCardProps> = ({
         layerColor={layer.color}
         onOpenExtendModal={onOpenExtendModal}
         compact={false}
+        onToggleComplete={() => onToggleComplete(layer.id, card.id)}
+        onDeleteDeadlinePoint={(entry) => onDeleteDeadlinePoint?.(card.id, entry)}
       />
 
       {/* Portaled Menu */}

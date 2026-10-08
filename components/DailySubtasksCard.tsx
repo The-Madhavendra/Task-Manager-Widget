@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, useRef } from "react";
 import { DailySubtask, Layer, WidgetThemePreset } from "@/types/priorityMap";
-import { formatFriendlyDate } from "@/lib/dailySubtasks";
+import { formatFriendlyDate, formatTaskDate } from "@/lib/dailySubtasks";
 import { fireConfetti } from "@/lib/confetti";
 
 interface DailySubtasksCardProps {
@@ -144,10 +144,7 @@ export const DailySubtasksCard: React.FC<DailySubtasksCardProps> = ({
             className="w-1.5 h-1.5 rounded-full"
             style={{ backgroundColor: layer.color }}
           />
-          <span>Today&apos;s Checklist</span>
-          <span className="text-[10px] text-zinc-400 font-mono">
-            ({formatFriendlyDate(date)})
-          </span>
+          <span>Tasks</span>
         </div>
 
         {totalCount > 0 && (
@@ -174,16 +171,7 @@ export const DailySubtasksCard: React.FC<DailySubtasksCardProps> = ({
       <div className="flex flex-col gap-1 max-h-48 overflow-y-auto custom-scrollbar pr-0.5">
         {orderedSubtasks.length === 0 ? (
           <div className="py-2 px-2 text-center text-zinc-400 text-xs flex flex-col items-center gap-1">
-            <p className="text-[11px] leading-relaxed">No daily tasks yet for this layer.</p>
-            {hasYesterdayUnfinished && onRolloverYesterday && (
-              <button
-                type="button"
-                onClick={onRolloverYesterday}
-                className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300 underline underline-offset-2 transition-colors cursor-pointer"
-              >
-                + Copy yesterday&apos;s unfinished tasks
-              </button>
-            )}
+            <p className="text-[11px] leading-relaxed">No tasks yet for this layer.</p>
           </div>
         ) : (
           orderedSubtasks.map((task) => {
@@ -228,17 +216,28 @@ export const DailySubtasksCard: React.FC<DailySubtasksCardProps> = ({
                   )}
                 </button>
 
-                {/* Task Text: Clean readable text with NO line-through */}
-                <span
-                  onClick={(e) => handleCheckboxClick(task, e)}
-                  className={`flex-1 text-xs select-none transition-colors break-words cursor-pointer ${
-                    task.completed
-                      ? "text-zinc-400"
-                      : "text-zinc-200 hover:text-white"
-                  }`}
-                >
-                  {task.text}
-                </span>
+                {/* Task Text & Date Metadata */}
+                <div className="flex-1 min-w-0 flex flex-col justify-center">
+                  <span
+                    onClick={(e) => handleCheckboxClick(task, e)}
+                    className={`text-xs select-none transition-colors break-words cursor-pointer leading-tight ${
+                      task.completed
+                        ? "text-zinc-400"
+                        : "text-zinc-200 hover:text-white"
+                    }`}
+                  >
+                    {task.text}
+                  </span>
+                  {task.completed ? (
+                    <span className="text-[9px] text-zinc-400 font-mono select-none mt-0.5">
+                      completed on: {formatTaskDate(task.completedAt || task.createdAt)}
+                    </span>
+                  ) : (
+                    <span className="text-[9px] text-zinc-400 font-mono select-none mt-0.5">
+                      created on: {formatTaskDate(task.createdAt)}
+                    </span>
+                  )}
+                </div>
 
                 {/* Delete Button (visible on hover) */}
                 <button
@@ -271,7 +270,7 @@ export const DailySubtasksCard: React.FC<DailySubtasksCardProps> = ({
           type="text"
           value={newText}
           onChange={(e) => setNewText(e.target.value)}
-          placeholder="Add daily task... (Press Enter)"
+          placeholder="Add task... (Press Enter)"
           className="flex-1 bg-zinc-900/90 border border-zinc-700/60 rounded-lg px-2.5 py-1 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-emerald-500/80 transition-colors"
         />
         <button

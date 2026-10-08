@@ -85,13 +85,16 @@ export const ExtendDeadlineModal: React.FC<ExtendDeadlineModalProps> = ({
             <label className="block text-zinc-300 font-medium mb-1.5">
               New Target Date <span className="text-rose-400">*</span>
             </label>
-            <input
-              type="date"
-              required
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-700 focus:border-indigo-500 focus:outline-none text-zinc-100 text-xs font-mono"
-            />
+            <div className="relative inline-flex items-center">
+              <input
+                type="date"
+                required
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                style={{ colorScheme: "dark" }}
+                className="w-52 px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-700 focus:border-indigo-500 focus:outline-none text-zinc-100 text-xs font-mono cursor-pointer"
+              />
+            </div>
           </div>
 
           {/* Reason Input */}

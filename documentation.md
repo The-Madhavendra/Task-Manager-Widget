@@ -660,4 +660,245 @@ export interface Card {
 6. **Tauri v2 Native Window Event Fix (`src-tauri/src/lib.rs`)**:
    - Removed an invalid `tauri::WindowEvent::Minimized` variant match in `src-tauri/src/lib.rs`. In Tauri v2, `WindowEvent` does not have a `Minimized` enum variant; minimization prevention is handled natively via `"minimizable": false` in `tauri.conf.json` and `setMinimizable(false)` in `app/page.tsx`.
 
+### 9.5 Compact View Polishing: Enlarged Timer, Fraction Line UI, Mark (✓) Confetti & Interactive Deadline Trail
+
+#### 1. Enlarged Circular Timer & Fraction Line UI (`components/CircularTimer.tsx`)
+- **Dimension Expansion**: Scaled outer diameter from 56x56 px to **68x68 px** (`size = 68`, `strokeWidth = 3.5`, `radius = 29`, `circumference = ~182.21`, `center = 34`), enhancing readability and click target ergonomics.
+- **Fraction Line Layout**:
+  - Replaced the inline slash format (`0:21 / 2:00`) with a clean, stacked fraction display:
+    ```
+      0:21
+     ------
+      2:00
+    ```
+  - **Top Value**: Bold mono elapsed time (`text-[12px] font-mono font-bold tracking-tight`).
+  - **Fraction Divider**: Sleek horizontal pill divider (`w-7 h-[1px] my-0.5 rounded-full`) rendered in subtle zinc or vibrant emerald when quota is reached.
+  - **Bottom Value**: Semibold mono target quota (`text-[10px] font-mono font-semibold tracking-tight text-zinc-400`).
+  - **Icons**: Enlarged center play and pause SVG glyphs to `w-6 h-6`.
+
+#### 2. Clean Native Tooltip on Time Commitment Pill (`components/TimeCommitmentPill.tsx`)
+- **Eliminated Synthetic Duplicate Tooltip**: Removed the custom floating `<div>` popup and timeout state that caused a double tooltip overlay when hovering over the pill in compact view.
+- **Preserved Clean Native Tooltip**: Maintained the standard HTML `title="Can be edited in layer menu"` attribute for lightweight, native OS/browser display.
+
+#### 3. Date Input Calendar Icon Visibility & Sizing (`components/ExtendDeadlineModal.tsx`, `app/globals.css`)
+- **Calendar Icon Dark Theme Visibility**: Added `style={{ colorScheme: "dark" }}` to `<input type="date">` elements and added a global CSS rule:
+  ```css
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    filter: invert(1);
+    opacity: 0.85;
+    transition: opacity 0.15s ease;
+  }
+  ```
+  This ensures Chromium/WebKit renders the calendar picker glyph brightly in crisp white against dark `bg-zinc-950` backgrounds.
+- **Width Correction**: Replaced full-width styling with a well-proportioned `w-52` (`208px`) width for natural form balance.
+
+#### 4. 'Mark (✓)' Complete Button with Festive Confetti (`components/DeadlineTrail.tsx`, `components/GoalCard.tsx`)
+- **Dedicated Completion Button**: Added a `'Mark (✓)'` button in the action row of both compact and expanded card views:
+  - **Styling**: Styled in simple, understated gray identical to the extension pill (`text-[10px] text-zinc-400 bg-zinc-800/60 hover:bg-zinc-700/60 px-1.5 py-0.5 rounded border border-zinc-700/40`).
+  - **Dynamic State**: Switches to `'Marked (✓)'` in subtle emerald text once completed.
+  - **Confetti Trigger**: Integrates `@/lib/confetti` (`fireConfetti(e.clientX, e.clientY)`), launching a celebratory canvas particle explosion directly from the click origin before toggling completion.
+
+#### 5. Interactive Compact Deadline Trail Expander (`components/DeadlineTrail.tsx`)
+- **Component Preservation Confirmed**: The visual deadline trail component (`DeadlineTrail.tsx`) with node points, connecting progress bars, active pulse rings, and hover tooltips is 100% intact.
+- **Converted '1 ext' Pill to Interactive Toggle**: Converted the previously static `<span>` pill in compact view into an interactive button (`{trail.length - 1} ext ▼ / ▲`) sharing the same gray badge aesthetics.
+- **Card Expansion**: Clicking the button toggles `showFullTrail`. When active, the project card smoothly expands to reveal the full interactive visual node graph and historical extension reasons underneath the compact card.
+
+### 9.6 Polishing: Isolated Trail Tooltips, Accordion Expansion, Always-on-Bottom Window & Persistent Tasks
+
+#### 1. Isolated Deadline Trail Tooltips (`components/DeadlineTrail.tsx`, `app/globals.css`)
+- **Bug Fix**: Resolved the issue where hovering over the project card caused all deadline node tooltips to appear simultaneously and stack on top of each other.
+- **Root Cause**: The ancestor card element had the CSS class `.group`, which triggered the broad CSS selector `.group:hover .tooltip-bubble` on all child tooltips inside the card.
+- **Resolution**:
+  - Managed tooltip visibility with explicit React state `hoveredIdx: number | null`.
+  - Added `onMouseEnter={() => setHoveredIdx(idx)}` and `onMouseLeave={() => setHoveredIdx(null)}` to each node.
+  - Rendered tooltips conditionally only when `hoveredIdx === idx`, ensuring exactly one tooltip is shown exclusively when hovering over its specific trail node point.
+  - Removed the overly broad `.group:hover .tooltip-bubble` CSS rule from `app/globals.css`.
+
+#### 2. Fixed Project Card Elements & CSS Accordion Trail (`components/DeadlineTrail.tsx`, `components/GoalCard.tsx`)
+- **Stationary Top Elements**: Changed the card container to `items-start` with the 68px circular timer anchored at `self-start pt-0.5`. The timer, title, description, and primary deadline badge row remain completely fixed and never shift vertically.
+- **CSS Accordion Drawer with Divider**:
+  - Implemented a smooth CSS accordion grid transition (`grid-rows-[0fr] opacity-0` $\leftrightarrow$ `grid-rows-[1fr] opacity-100`) spanning full width underneath the card.
+  - Opens with a subtle divider line (`border-t border-zinc-800/80 mt-2.5 pt-2`) revealing the node graph cleanly without displacing card content.
+
+#### 3. Desktop Widget "Always at Back" Mode (`src-tauri/tauri.conf.json`, `src-tauri/src/lib.rs`, `lib/tauriBridge.ts`, `app/page.tsx`)
+- **Requirement**: The widget must remain at the back of the desktop layer and never pop up in front of active windows (browsers, IDEs, file managers).
+- **Native Implementation**:
+  - Enabled `"alwaysOnBottom": true` in `tauri.conf.json`.
+  - Added `window.set_always_on_bottom(true)` in `src-tauri/src/lib.rs` on setup and removed focus-stealing calls from the system tray and single-instance events.
+  - Implemented `setAlwaysOnBottom(enabled)` in `lib/tauriBridge.ts`.
+  - Called `setAlwaysOnBottom(true)` on widget startup in `app/page.tsx`.
+
+#### 4. Persistent Tasks Checklist (`lib/dailySubtasks.ts`, `components/CompactView.tsx`, `components/DailySubtasksCard.tsx`)
+- **Label Change**: Renamed all instances of "Daily Tasks" to **"Tasks"** across the Compact View toggle button and checklist headers.
+- **Persistent Storage**:
+  - Tasks are no longer reset or cleared on a daily schedule. Checklist items persist indefinitely across days per priority layer.
+  - Automatically migrates any legacy date-keyed task maps into the persistent per-layer storage (`task_manager_daily_subtasks_v1`).
+- **Creation & Deletion Date Tracking**:
+  - Records `createdAt: ISOString` when a task is created.
+  - Records `completedAt: ISOString` when a task is completed.
+  - Records `deletedAt: ISOString` in `task_manager_deleted_subtasks_v1` audit log upon task deletion.
+- **Date Metadata Display**:
+  - For incomplete tasks: displays `created on: <date>` (e.g., `created on: Oct 8`) in small mono text (`text-[9px] text-zinc-400 font-mono`) beneath the task name.
+  - For completed tasks: displays `completed on: <date>` (e.g., `completed on: Oct 8`) in small mono text.
+  - Cleaned up obsolete `hasYesterdayUnfinished` and date rollover props in `components/CompactView.tsx`, fixing the runtime `ReferenceError`.
+
+#### 5. Downward Deadline Trail Tooltip & Clipping Fix (`components/DeadlineTrail.tsx`)
+- **Downward Tooltip Placement**:
+  - Repositioned the deadline node tooltip from `bottom-7` (which previously popped above the node and got clipped by the card's top elements) to `top-full mt-1.5`, positioning it directly beneath the trail point and date label.
+  - Added an upward caret indicator (`-top-1 w-2 h-2 rotate-45`) directed precisely at the corresponding node circle.
+- **Overflow Visibility Prevention**:
+  - In the CSS accordion drawer, set `className={showFullTrail ? "overflow-visible min-h-0" : "overflow-hidden min-h-0"}` for both compact and expanded card views.
+  - Ensured that when the trail drawer is open, tooltips can extend naturally downward without being clipped by parent drawer boundaries, while maintaining a clean `overflow-hidden` collapse when closed.
+- **Node Hover Elevation**:
+  - Elevated the hovered node wrapper to `z-40` (with tooltip at `z-50`) to ensure the tooltip renders cleanly above adjacent trail nodes, lines, and labels.
+
+### 9.7 Full-Width Project Card Trail & Scrollable Clutter Fallback (`components/DeadlineTrail.tsx`, `components/GoalCard.tsx`)
+
+#### 1. Full-Width Project Card Trail Expansion
+- **Architectural Separation (`renderSummaryOnly` vs `renderTrailOnly`)**:
+  - Previously, `<DeadlineTrail />` rendered both the compact deadline status row and the visual trail accordion drawer inside the right-hand text column next to the 68px CircularTimer, restricting the trail width to only ~220px.
+  - Refactored `GoalCard.tsx` and `DeadlineTrail.tsx` with controlled `showFullTrail` / `onToggleFullTrail` state and two distinct rendering modes:
+    1. **Summary Row Mode (`renderSummaryOnly={true}`)**: Renders neatly inside the right text column next to the timer: `Deadline: Oct 18  10d left  Mark (✓)  2 ext ▲`.
+    2. **Trail Drawer Mode (`renderTrailOnly={true}`)**: Renders directly below the top horizontal flex container, spanning the **complete width of the project card** (`w-full`) underneath both the CircularTimer and the text column.
+  - The top divider line (`border-t border-zinc-800/80`) and the connecting progress lines now stretch edge-to-edge across the entire card (~380px), giving deadline points generous breathing room.
+
+#### 2. Horizontal Scroll Fallback for Cluttered Trails (>4 Points)
+- **Automatic Density Detection**: Detects when extensions exceed 4 points (`isCluttered = trail.length > 4`).
+- **Smooth Horizontal Scrolling**:
+  - For $\le 4$ points: The trail lines use `flex-1` to expand evenly across the full card width with zero scrolling needed (`overflow-visible`).
+  - For $> 4$ points: The container activates horizontal scrolling (`overflow-x-auto overflow-y-visible custom-scrollbar px-2 pb-1.5`) with `min-w-max`, giving each segment a fixed comfortable width (`w-20 sm:w-24 flex-shrink-0`) so date labels and nodes never crowd or squash.
+- **Auto-Scroll to Current Target**: When expanding a cluttered trail, `trailScrollRef` automatically scrolls smoothly to the far right (`scrollLeft = scrollWidth`) so the user immediately views the latest target deadline while remaining free to scroll left to inspect previous extension milestones.
+
+#### 3. Zero-Clipping Portaled Tooltips (`createPortal`)
+- **Fixed Portaled Overlay**: Portals the rich deadline detail tooltip directly into `document.body` via `createPortal`, completely freeing it from any container bounding boxes, horizontal scroll overflow, or accordion drawer borders.
+- **Precise Under-Node Placement**:
+  - Computes coordinates from `getBoundingClientRect()`, placing the tooltip directly below the hovered node at `rect.bottom + 6px`.
+  - Automatically clamps horizontally within window bounds (`window.innerWidth - 10px`) and dynamically computes the upward diamond caret position pointing directly at the center of the hovered node point.
+  - Clears tooltips smoothly on trail horizontal scroll (`onScroll={() => setHoveredNode(null)}`).
+
+### 9.8 Sleek Minimalist Trail Tuning & User Configuration Variables (`components/DeadlineTrail.tsx`)
+
+#### 1. 60%+ Height Reduction & Sleek Aesthetics
+- **Proportional Downsizing**: Reduced total vertical footprint by more than 60% (from ~70px down to ~26px), making the trail an understated, discreet element that blends seamlessly into the project card.
+- **Micro Milestone Dots**:
+  - Reduced past extension dots from `14px` (`w-3.5 h-3.5`) down to `8px` (`w-2 h-2`).
+  - Reduced the active deadline dot to `10px` (`w-2.5 h-2.5`) with a 1px ring and `4px` inner white dot.
+- **Hairline Connecting Line**: Replaced 2px bar with a sleek `1px` hairline (`h-[1px]`), using soft opacity (`0.25` for history, `0.7` for active segment).
+- **Tight Typography & Padding**:
+  - Replaced 10px dates with subtle `text-[8.5px]` monospace labels (`mt-0.5`). Past dates render in low-contrast `text-zinc-500` and the current deadline in `text-zinc-300`.
+  - Reduced drawer spacing to `mt-1` (4px margin) and `pt-1` (4px padding) with a softer divider line (`border-zinc-800/40`).
+
+#### 2. Manual Customization Variables (`TRAIL_STYLE_CONFIG`)
+- Exported a dedicated, fully commented configuration object at the top of [`components/DeadlineTrail.tsx`](file:///d:/Task-Manager-Widget/components/DeadlineTrail.tsx#L14-L65):
+  ```ts
+  export const TRAIL_STYLE_CONFIG = {
+    drawerMarginTop: "mt-1.5",        // Top margin above divider
+    drawerPaddingTop: "pt-1.5",       // Top padding below divider
+    trailPaddingTop: "pt-0",          // Inner trail padding top
+    trailPaddingBottom: "pb-0",       // Inner trail padding bottom
+
+    // Divider Line Styling
+    dividerWidth: "border-t",         // Divider thickness ("border-t", "border-t-[1.5px]", "border-t-2")
+    dividerColor: "border-zinc-800/40", // Divider color & opacity ("border-zinc-800/40", "border-zinc-700/60")
+
+    lineThickness: "h-[1px]",         // Connecting line thickness
+    lineInactiveOpacity: 0.6,         // Past segment opacity
+    lineActiveOpacity: 0.6,           // Active segment opacity
+    lineMarginX: "mx-1.5",            // Spacing between line and dots
+    lineVerticalOffset: "mt-[3.5px]", // Vertical alignment offset to center line with dots
+    pastNodeSize: "w-2 h-2",          // Past milestone dot size
+    activeNodeSize: "w-2 h-2",        // Current deadline dot size
+    activeInnerDotSize: "",           // Current inner dot (empty "" to disable)
+    dateFontSize: "text-[8.5px]",     // Date label size
+    dateMarginTop: "mt-0.5",          // Space between dot and date
+    pastDateColor: "text-zinc-500",   // Historical date color
+    activeDateColor: "text-zinc-300 font-medium",
+    maxPointsBeforeScroll: 3,         // Threshold before horizontal scrolling
+    scrollSegmentWidth: "w-16",       // Minimum segment width when scrollable
+  };
+  ```
+- Allows anyone to manually fine-tune divider color/thickness, spacing, sizing, typography, or opacity in seconds without touching core component logic.
+
+#### 3. Vertical Central Alignment of Connecting Line (`components/DeadlineTrail.tsx`)
+- **Problem Fixed**: Previously, the parent flex container used `items-center` across both the dot and the date label underneath, causing the 1px connecting line to sit low at ~10.5px (between the dot and the text) instead of passing directly through the center of the milestone dots.
+- **Solution**:
+  - Switched the trail items row to `items-start`.
+  - Wrapped milestone dots in a dedicated `h-2 flex items-center justify-center` anchor container (center at 4.0px).
+  - Offset the 1px connecting line by `lineVerticalOffset: "mt-[3.5px]"` (center at 4.0px), achieving exact mathematical collinearity directly through the center of the circle dots.
+  - Kept drawer section height 100% unchanged with zero layout shift.
+
+### 9.9 Full-Width Deadline Summary Row & Left-Aligned Due Pill (`components/GoalCard.tsx`, `components/DeadlineTrail.tsx`)
+
+#### 1. Relocating Below the Play Button
+- **De-cluttering the Top Row**:
+  - Previously, the compact deadline row was crammed inside the right text column under the card description, squeezing it next to the 68px CircularTimer into a narrow ~150px space. This caused the date ("Oct 9") and due pill ("Due tomorrow") to awkwardly wrap onto two vertical lines.
+  - Moved `<DeadlineTrail ... />` out of the top horizontal flex container in `GoalCard.tsx` and placed it directly below the play button row (`mt-2 w-full`), allowing it to occupy the **full width of the project card** (~380px).
+  - The top row now cleanly hosts the CircularTimer beside the card title and description with abundant breathing room.
+
+#### 2. Left-Aligned Deadline & Due Pill with No Wrapping
+- **Left-Aligned Grouping**:
+  - Grouped the deadline dot indicator, "Deadline:", the formatted target date, and the due pill on the left side of the full-width row (`flex items-center gap-1.5 flex-shrink-0`).
+  - Added `whitespace-nowrap` across all date text and pill badges, preventing text from breaking across multiple lines.
+- **Right-Aligned Action Buttons**:
+  - Positioned the `'Mark (✓)'` button and extension toggle button (`'{N} ext ▼'`) on the right side (`flex items-center gap-1.5 flex-shrink-0`), creating a balanced, professional `justify-between` layout across the full card width.
+### 9.10 Tooltip Milestone Deletion, Dynamic 3-Dot Deadline Label, Dual-Monitor Boundary Clamping & Tauri Capabilities
+
+#### 1. Delete Option in Deadline Trail Point Tooltip (`components/DeadlineTrail.tsx`, `components/GoalCard.tsx`, `app/page.tsx`)
+- **Hover Retention & Interaction Management**:
+  - Replaced immediate `onMouseLeave={() => setHoveredNode(null)}` with a smart 250ms debounced hide timer (`hideTimeoutRef`) when leaving milestone dots.
+  - Enabled `pointer-events-auto` on the portaled tooltip container with `onMouseEnter` and `onMouseLeave` handlers, allowing the user to seamlessly move their mouse into the tooltip without it dismissing prematurely.
+- **Delete Action in Tooltip**:
+  - Added a sleek, danger-accented **"Delete Deadline"** button with a trash icon at the base of the tooltip.
+  - On click, it stops event propagation, immediately dismisses the tooltip, and triggers `onDeleteDeadlinePoint(entry)`.
+- **State & Hierarchy Persistence**:
+  - `handleDeleteDeadlinePoint(cardId, entryToDelete)` in `app/page.tsx` filters out the targeted milestone by matching `created_on` and `deadline`.
+  - Persists the updated card history to `localStorage` via `updateDataAndPersist` and shows toast feedback.
+  - If all milestones are deleted, `card.deadline_history` becomes empty (`[]`), smoothly reverting the card to an unscheduled state with the "Add Deadline" button.
+
+#### 2. Dynamic 3-Dot Menu Label in Project Cards (`components/GoalCard.tsx`)
+- **Context-Aware Action Item**:
+  - Evaluates whether the card already possesses an established deadline trail (`const hasDeadline = Boolean(card.deadline_history && card.deadline_history.length > 0)`).
+  - Dynamically displays:
+    - **"Add Deadline"** if no deadline exists yet (`deadline_history.length === 0`).
+    - **"Extend Deadline"** if one or more deadlines are already logged.
+  - Clicking either option opens `ExtendDeadlineModal`, which also adapts its title ("Set Initial Deadline" vs "Extend / Adjust Deadline").
+
+#### 3. Dual-Monitor Window Clamping on View Expansion (`lib/tauriBridge.ts`)
+- **Problem**:
+  - In dual-monitor setups, expanding the compact view (width 440px → 920px) while positioned near the right screen edge caused the window to extend past the right boundary of the active monitor, cutting off the right portion of the tracker window or bleeding onto the adjacent screen.
+- **Solution (`resizeForViewMode`)**:
+  - Queries `currentMonitor()` from `@tauri-apps/api/window` to retrieve the active monitor's exact bounds (`position.x`, `position.y`, `size.width`, `size.height`, and `scaleFactor`).
+  - Reads current window position and dimensions via `outerPosition()` and `outerSize()`.
+  - **Screen Boundary Clamping**:
+    - If `currentX + targetWidth > monitorRight - 16`, shifts `newX` leftward to `Math.max(monitorLeft + 16, monitorRight - targetWidth - 20)` (keeping a clean 20px margin from the screen edge).
+    - If collapsing back to compact mode and the widget was docked to the right edge (`currentX + currentW >= monitorRight - 60`), preserves right-edge anchoring with `monitorRight - targetWidth - 20`.
+    - Clamps `newY` against top and bottom monitor boundaries.
+  - **Flash-Free Transition Order**:
+    - When expanding (`targetWidth > currentWidth`), repositions the window to the left *first* before expanding width, eliminating off-screen clipping and window bezel jumping.
+    - When collapsing, reduces size first and repositions after.
+- **Multi-Monitor Position Correction (`positionTopRight`)**:
+  - Updated default top-right positioning to calculate relative to `monitor.position.x / scale` and `monitor.position.y / scale`, ensuring proper positioning on the user's secondary monitor rather than defaulting coordinates to Monitor 1.
+
+#### 4. Tauri Window Capabilities Expansion (`src-tauri/capabilities/default.json`)
+- **Resolved Console Permission Error**:
+  - Added missing `"core:window:allow-set-always-on-bottom"` permission, resolving the runtime warning `window.set_always_on_bottom not allowed`.
+  - Added supplementary window control permissions:
+    - `"core:window:allow-outer-position"`
+    - `"core:window:allow-outer-size"`
+    - `"core:window:allow-inner-position"`
+    - `"core:window:allow-inner-size"`
+    - `"core:window:allow-scale-factor"`
+    - `"core:window:allow-available-monitors"`
+    - `"core:window:allow-primary-monitor"`
+
+
+
+
+
+
+
+
+
+
 

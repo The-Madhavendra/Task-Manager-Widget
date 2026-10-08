@@ -42,15 +42,20 @@ export interface DailySubtask {
   completed: boolean;
   createdAt: string;
   completedAt?: string;
+  deletedAt?: string;
 }
 
 export interface DailySubtasksByLayer {
   [layerId: string]: DailySubtask[];
 }
 
-export interface DailySubtasksData {
-  [date: string]: DailySubtasksByLayer;
+export interface PersistentSubtasksData {
+  [layerId: string]: DailySubtask[];
 }
+
+export type DailySubtasksData = PersistentSubtasksData & {
+  [dateOrLayer: string]: DailySubtasksByLayer | DailySubtask[];
+};
 
 export type ViewMode = 'compact' | 'expanded';
 export type WidgetThemePreset = 'floating' | 'glass' | 'opaque';

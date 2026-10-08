@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { Card, CompletedStampConfig, DailySubtasksData, Layer, WidgetThemePreset } from "@/types/priorityMap";
+import { Card, CompletedStampConfig, DailySubtasksData, DeadlineHistoryEntry, Layer, WidgetThemePreset } from "@/types/priorityMap";
 import { GoalCard } from "./GoalCard";
 import { DailySubtasksCard } from "./DailySubtasksCard";
 import { getThemeConfig } from "@/lib/theme";
@@ -12,9 +12,7 @@ import {
   deleteDailySubtask,
   getDailySubtasks,
   getTodayDateKey,
-  getYesterdayDateKey,
   loadAllDailySubtasks,
-  rolloverYesterdaySubtasks,
   toggleDailySubtask
 } from "@/lib/dailySubtasks";
 
@@ -36,6 +34,7 @@ interface CompactViewProps {
   onMoveCardLayer: (sourceLayerId: string, targetLayerId: string, cardId: string) => void;
   onOpenAddCard: (targetLayerId?: string) => void;
   onToggleViewMode: () => void;
+  onDeleteDeadlinePoint?: (cardId: string, entry: DeadlineHistoryEntry) => void;
 }
 
 export const CompactView: React.FC<CompactViewProps> = ({
@@ -53,7 +52,8 @@ export const CompactView: React.FC<CompactViewProps> = ({
   onDeleteCard,
   onMoveCardLayer,
   onOpenAddCard,
-  onToggleViewMode
+  onToggleViewMode,
+  onDeleteDeadlinePoint
 }) => {
   const themeConfig = getThemeConfig(themePreset);
 
@@ -88,11 +88,7 @@ export const CompactView: React.FC<CompactViewProps> = ({
   };
 
   const handleDeleteSubtask = (layerId: string, subtaskId: string) => {
-    setDailySubtasksData((prev) => deleteDailySubtask(prev, todayDate, layerId, subtaskId));
-  };
-
-  const handleRolloverYesterday = (layerId: string) => {
-    setDailySubtasksData((prev) => rolloverYesterdaySubtasks(prev, todayDate, layerId));
+    setDailySubtasksData((prev) => deleteDailySubtask(prev, layerId, subtaskId));
   };
 
   return (
@@ -102,12 +98,8 @@ export const CompactView: React.FC<CompactViewProps> = ({
         const activeCard = layer.cards.find((c) => c.id === layer.active_id) || null;
 
         const isDailyExpanded = !!expandedLayerIds[layer.id];
-        const layerSubtasks = getDailySubtasks(dailySubtasksData, todayDate, layer.id);
+        const layerSubtasks = getDailySubtasks(dailySubtasksData, layer.id);
         const completedSubtasksCount = layerSubtasks.filter((s) => s.completed).length;
-
-        const yesterdayKey = getYesterdayDateKey(todayDate);
-        const yesterdayTasks = getDailySubtasks(dailySubtasksData, yesterdayKey, layer.id);
-        const hasYesterdayUnfinished = yesterdayTasks.some((s) => !s.completed);
 
         return (
           <section
@@ -195,6 +187,7 @@ export const CompactView: React.FC<CompactViewProps> = ({
                     onDropOnCard={() => {}}
                     compact={true}
                     themePreset={themePreset}
+                    onDeleteDeadlinePoint={onDeleteDeadlinePoint}
                   />
                 </div>
               );
@@ -229,10 +222,10 @@ export const CompactView: React.FC<CompactViewProps> = ({
                 type="button"
                 onClick={() => toggleDailyExpand(layer.id)}
                 className="group flex items-center justify-center gap-1.5 py-1 px-3.5 rounded-full bg-zinc-900/80 hover:bg-zinc-800/90 border border-zinc-700/60 hover:border-zinc-500 text-zinc-300 hover:text-white transition-all duration-200 cursor-pointer shadow-xs hover:scale-[1.02]"
-                title={isDailyExpanded ? "Hide daily checklist" : "Show daily checklist"}
+                title={isDailyExpanded ? "Hide checklist" : "Show checklist"}
               >
                 <span className="text-[10px] font-semibold tracking-wider text-zinc-300 group-hover:text-white uppercase">
-                  Daily Tasks
+                  Tasks
                 </span>
                 {layerSubtasks.length > 0 && (
                   <span
@@ -275,8 +268,6 @@ export const CompactView: React.FC<CompactViewProps> = ({
                   onAddSubtask={(text) => handleAddSubtask(layer.id, text)}
                   onToggleSubtask={(subtaskId, e) => handleToggleSubtask(layer.id, subtaskId)}
                   onDeleteSubtask={(subtaskId) => handleDeleteSubtask(layer.id, subtaskId)}
-                  onRolloverYesterday={() => handleRolloverYesterday(layer.id)}
-                  hasYesterdayUnfinished={hasYesterdayUnfinished}
                   themePreset={themePreset}
                 />
               </div>

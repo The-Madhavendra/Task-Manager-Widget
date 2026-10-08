@@ -23,12 +23,12 @@ export const CircularTimer: React.FC<CircularTimerProps> = ({
 }) => {
   const [isHovered, setIsHovered] = useState(false);
 
-  // SVG Geometry constants: exactly 56x56
-  const size = 56;
+  // SVG Geometry constants: exactly 68x68 (enlarged for improved readability)
+  const size = 68;
   const strokeWidth = 3.5;
-  const radius = 23;
-  const circumference = 2 * Math.PI * radius; // ~144.51
-  const center = size / 2; // 28
+  const radius = 29;
+  const circumference = 2 * Math.PI * radius; // ~182.21
+  const center = size / 2; // 34
 
   const safeTargetSeconds = Math.max(60, targetSeconds); // minimum 1 min to prevent division by zero
   const isQuotaReached = elapsedSeconds >= safeTargetSeconds;
@@ -58,7 +58,7 @@ export const CircularTimer: React.FC<CircularTimerProps> = ({
     // State 1: Initial state (Not started) -> Play icon
     if (isNotStarted) {
       return (
-        <svg className="w-5 h-5 text-white ml-0.5" fill="currentColor" viewBox="0 0 24 24">
+        <svg className="w-6 h-6 text-white ml-0.5" fill="currentColor" viewBox="0 0 24 24">
           <path d="M8 5v14l11-7z" />
         </svg>
       );
@@ -67,7 +67,7 @@ export const CircularTimer: React.FC<CircularTimerProps> = ({
     // State 3: Running + Hovered -> Pause button
     if (isRunning && isHovered) {
       return (
-        <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24">
+        <svg className="w-6 h-6 text-white" fill="currentColor" viewBox="0 0 24 24">
           <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
         </svg>
       );
@@ -76,40 +76,43 @@ export const CircularTimer: React.FC<CircularTimerProps> = ({
     // State 5: Paused + Hovered -> Play button
     if (isPaused && isHovered) {
       return (
-        <svg className="w-5 h-5 text-white ml-0.5" fill="currentColor" viewBox="0 0 24 24">
+        <svg className="w-6 h-6 text-white ml-0.5" fill="currentColor" viewBox="0 0 24 24">
           <path d="M8 5v14l11-7z" />
         </svg>
       );
     }
 
-    // State 4: Paused (not hovered) -> Time display with tiny play triangle below
+    // State 4: Paused (not hovered) -> Time display with fraction line and subtle play triangle
     if (isPaused && !isHovered) {
       return (
-        <div className="flex flex-col items-center justify-center leading-none select-none">
-          <span className="text-[10px] font-mono font-bold tracking-tight text-zinc-100">
+        <div className="flex flex-col items-center justify-center leading-none select-none py-0.5">
+          <span className="text-[12px] font-mono font-bold tracking-tight text-zinc-100">
             {elapsedFormatted}
           </span>
-          <span className="text-[8px] font-mono text-zinc-400 mt-0.5">
-            / {targetFormatted}
+          <span className="w-7 h-[1px] bg-zinc-600/90 my-0.5 rounded-full" />
+          <span className="text-[10px] font-mono font-semibold tracking-tight text-zinc-400">
+            {targetFormatted}
           </span>
-          <svg className="w-2.5 h-2.5 text-zinc-300 mt-0.5 ml-0.5" fill="currentColor" viewBox="0 0 24 24">
+          <svg className="w-2.5 h-2.5 text-zinc-400 mt-0.5 ml-0.5" fill="currentColor" viewBox="0 0 24 24">
             <path d="M8 5v14l11-7z" />
           </svg>
         </div>
       );
     }
 
-    // State 2, 6, 7: Running (not hovered) or Quota Reached / Overtime
+    // State 2, 6, 7: Running (not hovered) or Quota Reached / Overtime -> Fraction Line Layout
     const textGreenClass = isQuotaReached ? "text-emerald-400" : "text-zinc-100";
     const subtextGreenClass = isQuotaReached ? "text-emerald-400/80" : "text-zinc-400";
+    const dividerClass = isQuotaReached ? "bg-emerald-500/60" : "bg-zinc-600/90";
 
     return (
-      <div className="flex flex-col items-center justify-center leading-none select-none">
-        <span className={`text-[11px] font-mono font-bold tracking-tight ${textGreenClass}`}>
+      <div className="flex flex-col items-center justify-center leading-none select-none py-0.5">
+        <span className={`text-[12px] font-mono font-bold tracking-tight ${textGreenClass}`}>
           {elapsedFormatted}
         </span>
-        <span className={`text-[8px] font-mono mt-0.5 ${subtextGreenClass}`}>
-          / {targetFormatted}
+        <span className={`w-7 h-[1px] my-0.5 rounded-full ${dividerClass}`} />
+        <span className={`text-[10px] font-mono font-semibold tracking-tight ${subtextGreenClass}`}>
+          {targetFormatted}
         </span>
       </div>
     );
@@ -124,7 +127,7 @@ export const CircularTimer: React.FC<CircularTimerProps> = ({
       }}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      className={`relative w-[56px] h-[56px] rounded-full flex items-center justify-center cursor-pointer transition-all duration-200 select-none flex-shrink-0 group ${
+      className={`relative w-[68px] h-[68px] rounded-full flex items-center justify-center cursor-pointer transition-all duration-200 select-none flex-shrink-0 group ${
         isRunning ? "animate-timer-pulse shadow-md shadow-emerald-500/20" : ""
       }`}
       style={{
