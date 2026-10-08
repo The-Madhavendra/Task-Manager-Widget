@@ -1,0 +1,49 @@
+I undersdtand the biggest issues while making this widget
+
+
+
+first of all , tech stack i want this to be a borderless widget , will next js work with some wrapper like elctron, see if there i s abetter option avialble for this
+
+two state UI structure
+Compact:
+┌─────────────────────────────┐
+│ 🔴 High Priority            │
+│ Research — Eval project     │
+│ Finish baseline experiment  │
+├─────────────────────────────┤
+│ 🟡 Dream / Growth           │
+│ Japanese                    │
+│ 30 min lesson               │
+├─────────────────────────────┤
+│ 🔵 Exploration              │
+│ Career / Japan              │
+│ Check new opportunities     │
+└─────────────────────────────┘
+Expanded: 
+it will expand horizontally to show all the card and a scrollbar to deal with overflow
+than comes the UI pretty simple 3 rows , red, yellow, blue , each will have one row inittially and an option to expand to see other possible actions , the priority and order can be changed using simple dratg and drop, exapnaded view will have heading as High priority , Dream growth, exploration. and card of each type, while the initial cpomapct view will retain colors but will directly show card headings as highes leve headings, then each card will its heading and a small description
+
+now comes DSA part, I was thinking of using a simple json file with a list of three object , for each of the layers , and than each of the layer having its own sub objects containig the info and an active-flag to track the active card, bu twill this allow the dyanmic posiotioning effectively ??
+
+tauri will handle the running on startup
+
+
+just to clarify , with persistence u mean that if i shut down my latop and turn it on agin the state of the cahgnes will persisit, i guess that is given since we aredireclty modifying the root json and it will render same thing..  so nice 
+
+
+on emore thing i need is that the layer title color etc should come directly from json dynamically
+
+basically it make a layer for e each parent object in the list , so i can simply add more layers if i have to by adding another object, also the name color shoul dalso be dynamic so i can simply chamge it if i wish to 
+
+the ui will also need editable feature for creating new card and I am thinking of making the cards movable across the layer as well, than a a mark as complete button deadline creatiion and an ability to move daedline as well
+
+the main card should just show the most recent edited deadline and clicking it should open a modal 
+
+
+the  the extended deadline tooltip shoud show extension history on hhover  and a reason if given on ohover on individual trail style ponts of deadlines
+
+there could be more than one extensions
+
+the ui should have option to extend the deadline
+
+give me the final json

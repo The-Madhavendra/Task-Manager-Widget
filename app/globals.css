@@ -1,0 +1,249 @@
+@import "tailwindcss";
+
+:root {
+  --background: #090b10;
+  --foreground: #f1f5f9;
+  --card-bg: rgba(22, 27, 38, 0.75);
+  --card-border: rgba(255, 255, 255, 0.08);
+  --card-hover-border: rgba(255, 255, 255, 0.16);
+  --glass-surface: rgba(15, 20, 31, 0.88);
+  --glass-header: rgba(11, 15, 24, 0.95);
+  --primary-accent: #6366f1;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: transparent !important;
+  color: var(--foreground);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+/* Hide Next.js dev indicator badge in lower-left corner */
+nextjs-portal,
+#__next-build-watcher,
+[data-nextjs-toast],
+div[data-nextjs-dev-overlay],
+div[data-nextjs-route-announcer],
+aside[aria-label="Next.js"] {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  opacity: 0 !important;
+}
+
+/* Tauri Drag Regions */
+[data-tauri-drag-region] {
+  -webkit-app-region: drag;
+}
+
+button, input, select, textarea, [data-no-drag], [role="button"], a {
+  -webkit-app-region: no-drag;
+  cursor: pointer !important;
+}
+
+button svg, [role="button"] svg, a svg {
+  pointer-events: none !important;
+}
+
+[draggable="true"] {
+  cursor: grab;
+}
+
+[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+[draggable="true"] button,
+[draggable="true"] [role="button"],
+[draggable="true"] input,
+[draggable="true"] select,
+[draggable="true"] textarea {
+  cursor: pointer !important;
+}
+
+/* Custom sleek scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/* Window Shell: Completely transparent background so only layer boxes show on desktop */
+.widget-shell {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+/* Subtle glow effect for active states */
+.glow-card {
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.glow-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--card-hover-border);
+  box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.45);
+}
+
+/* Pulse animation for current deadline node */
+@keyframes deadline-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(244, 63, 94, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(244, 63, 94, 0);
+  }
+}
+
+.current-deadline-node {
+  animation: deadline-pulse 2s infinite;
+}
+
+/* Drag over visual feedback */
+.drag-over-active {
+  background: rgba(99, 102, 241, 0.12) !important;
+  border-color: rgba(99, 102, 241, 0.45) !important;
+  box-shadow: 0 0 16px -2px rgba(99, 102, 241, 0.3);
+}
+
+/* Tooltip transition */
+.tooltip-bubble {
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.95) translateY(4px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.group:hover .tooltip-bubble {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+}
+
+/* 3D Bouncy Flip Card Animation for Daily Task Completion */
+.flip-card-wrapper {
+  perspective: 1200px;
+}
+
+.flip-card-inner {
+  position: relative;
+  width: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.65s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.flip-card-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.flip-card-front,
+.flip-card-back {
+  width: 100%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flip-card-back {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotateY(180deg);
+}
+
+/* Checkbox conversion to Green Arrow bounce animation */
+@keyframes spring-pop {
+  0% {
+    transform: scale(0.6) rotate(-12deg);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scale(1.22) rotate(4deg);
+  }
+  75% {
+    transform: scale(0.96) rotate(-2deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+.animate-spring-pop {
+  animation: spring-pop 0.38s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+/* Smooth glide-down animation for completed task gliding to bottom */
+@keyframes glide-down {
+  0% {
+    transform: translateY(-8px);
+    opacity: 0.5;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-glide-down {
+  animation: glide-down 0.45s cubic-bezier(0.25, 1, 0.5, 1) forwards;
+}
+
+/* Subtle minute pulse animation while actively running (60s cycle) */
+@keyframes timer-minute-pulse {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0);
+  }
+  1.5% {
+    transform: scale(1.05);
+    box-shadow: 0 0 12px 2px rgba(34, 197, 94, 0.45);
+  }
+  3% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0);
+  }
+}
+
+.animate-timer-pulse {
+  animation: timer-minute-pulse 60s ease-in-out infinite;
+}
+
