@@ -16,7 +16,7 @@
         "label": "main",
         "width": 440,
         "height": 600,
-        "minWidth": 360,
+        "minWidth": 400,
         "minHeight": 220,
         "resizable": true,
         "fullscreen": false,
@@ -25,7 +25,8 @@
         "shadow": false,
         "skipTaskbar": true,
         "minimizable": false,
-        "alwaysOnBottom": true
+        "alwaysOnBottom": true,
+        "dragDropEnabled": false
       }
     ],
     "security": {

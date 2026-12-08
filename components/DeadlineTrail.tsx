@@ -71,6 +71,8 @@ export interface DeadlineTrailProps {
   onOpenExtendModal: (card: Card) => void;
   compact?: boolean;
   onToggleComplete?: () => void;
+  isCompletedToday?: boolean;
+  onToggleCompletedToday?: () => void;
   showFullTrail?: boolean;
   onToggleFullTrail?: () => void;
   renderSummaryOnly?: boolean;
@@ -127,12 +129,33 @@ function getDaysRemainingText(deadlineStr: string): { text: string; isOverdue: b
   }
 }
 
+function getCompletedSentenceInfo(card: Card): { formattedDate: string; daysText: string; fullSentence: string } {
+  const createdDate =
+    card.created_at ||
+    (card.deadline_history && card.deadline_history.length > 0
+      ? card.deadline_history[0].created_on
+      : card.completed_at) ||
+    new Date().toISOString();
+  const completedDate = card.completed_at || new Date().toISOString();
+  const diffMs = new Date(completedDate).getTime() - new Date(createdDate).getTime();
+  const diffDays = Math.max(1, Math.round(diffMs / (1000 * 60 * 60 * 24)));
+  const formattedDate = formatDate(completedDate);
+  const daysText = `${diffDays} day${diffDays === 1 ? "" : "s"}`;
+  return {
+    formattedDate,
+    daysText,
+    fullSentence: `Completed on ${formattedDate} in ${daysText}`
+  };
+}
+
 export const DeadlineTrail: React.FC<DeadlineTrailProps> = ({
   card,
   layerColor,
   onOpenExtendModal,
   compact = false,
   onToggleComplete,
+  isCompletedToday = false,
+  onToggleCompletedToday,
   showFullTrail: propShowFullTrail,
   onToggleFullTrail,
   renderSummaryOnly = false,
@@ -295,7 +318,7 @@ export const DeadlineTrail: React.FC<DeadlineTrailProps> = ({
           </div>
         </div>
 
-        {/* Portaled Tooltip on Hover: Fixed position directly below hovered node point, completely immune to clipping */}
+        {/* Portaled Tooltip on Hover */}
         {hoveredNode && typeof document !== "undefined" && createPortal(
           (() => {
             const { idx, entry, rect } = hoveredNode;
@@ -326,7 +349,6 @@ export const DeadlineTrail: React.FC<DeadlineTrailProps> = ({
                   filter: "drop-shadow(0 10px 20px rgba(0, 0, 0, 0.6))"
                 }}
               >
-                {/* Tooltip upward arrow indicator pointing right at the trail node */}
                 <div
                   className="absolute -top-1 w-2 h-2 rotate-45 bg-zinc-900 border-t border-l border-zinc-700"
                   style={{ left: `${arrowLeft}px` }}
@@ -358,7 +380,6 @@ export const DeadlineTrail: React.FC<DeadlineTrailProps> = ({
                     <div className="text-zinc-400 italic">No reason provided</div>
                   )}
 
-                  {/* Option to delete this deadline milestone */}
                   {onDeleteDeadlinePoint && (
                     <div className="pt-2 mt-2 border-t border-zinc-800/80">
                       <button
@@ -392,40 +413,96 @@ export const DeadlineTrail: React.FC<DeadlineTrailProps> = ({
   // If no deadline set at all
   if (trail.length === 0) {
     if (renderTrailOnly) return null;
-    return (
-      <div className="flex items-center justify-between gap-1.5 mt-2">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenExtendModal(card);
-          }}
-          className="text-[10px] text-zinc-400 hover:text-zinc-200 transition-colors flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800/60 hover:bg-zinc-700/60 border border-zinc-700/40 cursor-pointer"
-          title="Set initial deadline"
-        >
-          <svg className="w-3 h-3 text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-          </svg>
-          <span>Add Deadline</span>
-        </button>
 
-        {onToggleComplete && (
+    if (compact) {
+      return (
+        <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenExtendModal(card);
+            }}
+            className="text-[10px] text-zinc-400 hover:text-zinc-200 transition-colors flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800/60 hover:bg-zinc-700/60 border border-zinc-700/40 cursor-pointer whitespace-nowrap flex-shrink-0"
+            title="Set initial deadline"
+          >
+            <svg className="w-3 h-3 text-zinc-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+            </svg>
+            <span className="whitespace-nowrap">Add Deadline</span>
+          </button>
+
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               fireConfetti(e.clientX, e.clientY);
-              onToggleComplete();
+              if (onToggleCompletedToday) onToggleCompletedToday();
+              else onToggleComplete?.();
             }}
-            className={`text-[10px] font-medium px-1.5 py-0.5 rounded border transition-colors flex items-center gap-1 cursor-pointer select-none ${card.completed
-                ? "bg-zinc-800/80 text-emerald-400 border-zinc-700/50 hover:bg-zinc-700/70"
+            className={`text-[10px] font-medium px-1.5 py-0.5 rounded border transition-colors flex items-center gap-1 cursor-pointer select-none whitespace-nowrap flex-shrink-0 ml-auto ${
+              isCompletedToday
+                ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/30"
                 : "bg-zinc-800/60 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700/60 border-zinc-700/40"
-              }`}
-            title={card.completed ? "Mark card as incomplete" : "Mark card as completed"}
+            }`}
+            title={isCompletedToday ? "Mark as not completed today" : "Mark as completed today"}
           >
-            <span>{card.completed ? "Marked (✓)" : "Mark (✓)"}</span>
+            <span className="whitespace-nowrap">Today (✓)</span>
           </button>
-        )}
+        </div>
+      );
+    }
+
+    // Expanded View without deadline: uniform separating line (border-t border-zinc-800/60)
+    return (
+      <div className="mt-3 pt-2 border-t border-zinc-800/60">
+        <div className="flex items-start justify-between gap-1.5 text-xs w-full">
+          {/* Left: Add Deadline button + optional completed text if card is completed */}
+          <div className="flex items-center flex-wrap gap-1.5 flex-1 min-w-0 pt-0.5">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenExtendModal(card);
+              }}
+              className="text-[10px] text-zinc-400 hover:text-zinc-200 transition-colors flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800/60 hover:bg-zinc-700/60 border border-zinc-700/40 cursor-pointer whitespace-nowrap flex-shrink-0"
+              title="Set initial deadline"
+            >
+              <svg className="w-3 h-3 text-zinc-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+              </svg>
+              <span className="whitespace-nowrap">Add Deadline</span>
+            </button>
+
+            {card.completed && (
+              <span className="text-[11px] text-zinc-400 font-medium whitespace-nowrap">
+                Completed on <span className="text-green font-semibold">{getCompletedSentenceInfo(card).formattedDate}</span> in <span className="text-green font-semibold">{getCompletedSentenceInfo(card).daysText}</span>
+              </span>
+            )}
+          </div>
+
+          {/* Right: The Project (✓) Action Button */}
+          <div className="flex items-center justify-end gap-1 flex-wrap flex-shrink-0">
+            {onToggleComplete && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  fireConfetti(e.clientX, e.clientY);
+                  onToggleComplete();
+                }}
+                className={`text-[10px] font-medium px-1.5 py-0.5 rounded border transition-colors flex items-center gap-1 cursor-pointer select-none whitespace-nowrap flex-shrink-0 ml-auto ${
+                  card.completed
+                    ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/25"
+                    : "bg-zinc-800/60 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700/60 border-zinc-700/40"
+                }`}
+                title={card.completed ? "Mark project as incomplete" : "Mark project as completed"}
+              >
+                <span className="whitespace-nowrap">{card.completed ? "Completed (✓)" : "Project (✓)"}</span>
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     );
   }
@@ -436,45 +513,61 @@ export const DeadlineTrail: React.FC<DeadlineTrailProps> = ({
 
   // Render ONLY the compact summary row
   const renderCompactSummaryRow = () => (
-    <div className="flex items-center justify-between text-xs gap-2 w-full">
-      <div className="flex items-center gap-1.5 text-zinc-300 flex-shrink-0">
-        <span
-          className="w-1.5 h-1.5 rounded-full flex-shrink-0"
-          style={{ backgroundColor: daysInfo.isOverdue ? "#f43f5e" : layerColor }}
-        />
-        <span className="text-[11px] text-zinc-400 whitespace-nowrap">Deadline:</span>
-        <span className="font-semibold text-[11px] text-zinc-200 whitespace-nowrap">
-          {formatDate(currentEntry.deadline)}
-        </span>
-        <span
-          className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium whitespace-nowrap ${daysInfo.isOverdue
-              ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-              : "bg-zinc-800 text-zinc-400 border border-zinc-700/40"
+    <div className="flex items-start justify-between text-xs gap-1.5 w-full">
+      {/* Left side: Deadline and Overdue/Completed Pill with flex-wrap allowing pill to go down */}
+      <div className="flex items-center flex-wrap gap-1.5 flex-1 min-w-0 pt-0.5">
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          <span
+            className="w-1.5 h-1.5 rounded-full flex-shrink-0"
+            style={{ backgroundColor: isCompletedToday ? "#10b981" : daysInfo.isOverdue ? "#f43f5e" : layerColor }}
+          />
+          <span className="text-[11px] text-zinc-400 whitespace-nowrap">Deadline:</span>
+          <span className="font-semibold text-[11px] text-zinc-200 whitespace-nowrap">
+            {formatDate(currentEntry.deadline)}
+          </span>
+        </div>
+
+        {/* Overdue pill / Completed green pill */}
+        {isCompletedToday ? (
+          <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium whitespace-nowrap flex-shrink-0 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+            Completed
+          </span>
+        ) : (
+          <span
+            className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium whitespace-nowrap flex-shrink-0 ${
+              daysInfo.isOverdue
+                ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                : "bg-zinc-800 text-zinc-400 border border-zinc-700/40"
             }`}
-        >
-          {daysInfo.text}
-        </span>
+          >
+            {daysInfo.text}
+          </span>
+        )}
       </div>
 
-      <div className="flex items-center gap-1.5 flex-shrink-0">
-        {/* Mark Complete button */}
-        {onToggleComplete && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              fireConfetti(e.clientX, e.clientY);
+      {/* Right side: Action buttons aligned right */}
+      <div className="flex items-center justify-end gap-1 flex-wrap flex-shrink-0">
+        {/* Today (✓) button in compact view */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            fireConfetti(e.clientX, e.clientY);
+            if (onToggleCompletedToday) {
+              onToggleCompletedToday();
+            } else if (onToggleComplete) {
               onToggleComplete();
-            }}
-            className={`text-[10px] font-medium px-1.5 py-0.5 rounded border transition-colors flex items-center gap-1 cursor-pointer select-none whitespace-nowrap ${card.completed
-                ? "bg-zinc-800/80 text-emerald-400 border-zinc-700/50 hover:bg-zinc-700/70"
-                : "bg-zinc-800/60 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700/60 border-zinc-700/40"
-              }`}
-            title={card.completed ? "Mark card as incomplete" : "Mark card as completed"}
-          >
-            <span>{card.completed ? "Marked (✓)" : "Mark (✓)"}</span>
-          </button>
-        )}
+            }
+          }}
+          className={`text-[10px] font-medium px-1.5 py-0.5 rounded border transition-colors flex items-center gap-1 cursor-pointer select-none whitespace-nowrap flex-shrink-0 ${
+            isCompletedToday
+              ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/30"
+              : "bg-zinc-800/60 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700/60 border-zinc-700/40"
+          }`}
+          title={isCompletedToday ? "Mark as not completed today" : "Mark as completed today"}
+        >
+          <span className="whitespace-nowrap">Today (✓)</span>
+        </button>
 
         {/* Show Deadline / Trail Expander button */}
         {hasExtensions && (
@@ -484,17 +577,18 @@ export const DeadlineTrail: React.FC<DeadlineTrailProps> = ({
               e.stopPropagation();
               toggleFullTrail();
             }}
-            className={`text-[10px] font-medium px-1.5 py-0.5 rounded border transition-colors flex items-center gap-1 cursor-pointer select-none whitespace-nowrap ${showFullTrail
+            className={`text-[10px] font-medium px-1.5 py-0.5 rounded border transition-colors flex items-center gap-1 cursor-pointer select-none whitespace-nowrap flex-shrink-0 ${
+              showFullTrail
                 ? "bg-zinc-800/90 text-zinc-200 border-zinc-600/70"
                 : "bg-zinc-800/60 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700/60 border-zinc-700/40"
-              }`}
+            }`}
             title={
               showFullTrail
                 ? "Collapse deadline trail"
                 : `${trail.length - 1} extensions recorded. Click to view trail`
             }
           >
-            <span>{trail.length - 1} ext</span>
+            <span className="whitespace-nowrap">{trail.length - 1} ext</span>
             <span className="text-[8px] opacity-70">{showFullTrail ? "▲" : "▼"}</span>
           </button>
         )}
@@ -542,24 +636,38 @@ export const DeadlineTrail: React.FC<DeadlineTrailProps> = ({
   return (
     <div className="mt-3 pt-2 border-t border-zinc-800/60">
       {/* Primary Deadline Display: Deadline: 'date' <days left> + Actions */}
-      <div className="flex items-center justify-between gap-1.5 text-xs">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] text-zinc-400 font-medium">Deadline:</span>
-          <span className="text-xs font-semibold text-zinc-200">
-            {formatDate(currentEntry.deadline)}
-          </span>
-          <span
-            className={`text-[10px] px-1.5 py-0.2 rounded-full font-medium ${daysInfo.isOverdue
-                ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                : "bg-zinc-800/90 text-zinc-300 border border-zinc-700/50"
-              }`}
-          >
-            {daysInfo.text}
-          </span>
+      <div className="flex items-start justify-between gap-1.5 text-xs w-full">
+        {/* Left: Deadline Info or Completed Sentence */}
+        <div className="flex items-center flex-wrap gap-1.5 flex-1 min-w-0 pt-0.5">
+          {card.completed ? (
+            <span className="text-[11px] text-green-300 font-extralight font-medium whitespace-nowrap italic">
+              Completed on <span className=" ">{getCompletedSentenceInfo(card).formattedDate}</span> in <span className=" ">{getCompletedSentenceInfo(card).daysText}</span>
+            </span>
+          ) : (
+            <>
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                <span className="text-[11px] text-zinc-400 font-medium whitespace-nowrap">Deadline:</span>
+                <span className="text-xs font-semibold text-zinc-200 whitespace-nowrap">
+                  {formatDate(currentEntry.deadline)}
+                </span>
+              </div>
+
+              <span
+                className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium whitespace-nowrap flex-shrink-0 ${
+                  daysInfo.isOverdue
+                    ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                    : "bg-zinc-800/90 text-zinc-300 border border-zinc-700/50"
+                }`}
+              >
+                {daysInfo.text}
+              </span>
+            </>
+          )}
         </div>
 
-        <div className="flex items-center gap-1">
-          {/* Mark Complete button */}
+        {/* Right: The Action Buttons (Project (✓)/Completed (✓), Trail, Extend) */}
+        <div className="flex items-center justify-end gap-1 flex-wrap flex-shrink-0">
+          {/* Project (✓) / Completed (✓) button in expanded view */}
           {onToggleComplete && (
             <button
               type="button"
@@ -568,58 +676,62 @@ export const DeadlineTrail: React.FC<DeadlineTrailProps> = ({
                 fireConfetti(e.clientX, e.clientY);
                 onToggleComplete();
               }}
-              className={`text-[10px] font-medium px-1.5 py-0.5 rounded border transition-colors flex items-center gap-1 cursor-pointer select-none ${card.completed
-                  ? "bg-zinc-800/80 text-emerald-400 border-zinc-700/50 hover:bg-zinc-700/70"
+              className={`text-[10px] font-medium px-1.5 py-0.5 rounded border transition-colors flex items-center gap-1 cursor-pointer select-none whitespace-nowrap flex-shrink-0 ${
+                card.completed
+                  ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/25"
                   : "bg-zinc-800/60 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700/60 border-zinc-700/40"
-                }`}
-              title={card.completed ? "Mark card as incomplete" : "Mark card as completed"}
+              }`}
+              title={card.completed ? "Mark project as incomplete" : "Mark project as completed"}
             >
-              <span>{card.completed ? "Marked (✓)" : "Mark (✓)"}</span>
+              <span className="whitespace-nowrap">{card.completed ? "Completed (✓)" : "Project (✓)"}</span>
             </button>
           )}
 
-          {/* If deadline has been extended, show the Deadline Trail toggle button */}
-          {hasExtensions && (
+          {/* If deadline has been extended and incomplete, show the Deadline Trail toggle button */}
+          {hasExtensions && !card.completed && (
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 toggleFullTrail();
               }}
-              className={`text-[10px] font-medium px-2 py-0.5 rounded border transition-colors flex items-center gap-1 ${showFullTrail
+              className={`text-[10px] font-medium px-1.5 py-0.5 rounded border transition-colors flex items-center gap-1 whitespace-nowrap flex-shrink-0 ${
+                showFullTrail
                   ? "bg-indigo-600/30 text-indigo-200 border-indigo-500/50"
                   : "bg-zinc-800/60 text-zinc-300 hover:text-white hover:bg-zinc-700/60 border-zinc-700/50"
-                }`}
+              }`}
               title="Show entire extended deadline trail"
             >
-              <span>Trail</span>
-              <span className="text-[9px] px-1 rounded-full bg-zinc-700/80 text-zinc-200">
+              <span className="whitespace-nowrap">Trail</span>
+              <span className="text-[9px] px-1 rounded-full bg-zinc-700/80 text-zinc-200 whitespace-nowrap">
                 {trail.length - 1}
               </span>
               <span className="text-[9px]">{showFullTrail ? "▲" : "▼"}</span>
             </button>
           )}
 
-          {/* Extend button */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenExtendModal(card);
-            }}
-            className="text-[10px] font-medium text-zinc-300 hover:text-white bg-zinc-800/60 hover:bg-zinc-700/60 px-2 py-0.5 rounded border border-zinc-700/50 transition-colors flex items-center gap-1"
-            title="Extend or adjust deadline"
-          >
-            <svg className="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            <span>Extend</span>
-          </button>
+          {/* Extend button (only when incomplete) */}
+          {!card.completed && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenExtendModal(card);
+              }}
+              className="text-[10px] font-medium text-zinc-300 hover:text-white bg-zinc-800/60 hover:bg-zinc-700/60 px-1.5 py-0.5 rounded border border-zinc-700/50 transition-colors flex items-center gap-1 whitespace-nowrap flex-shrink-0"
+              title="Extend or adjust deadline"
+            >
+              <svg className="w-2.5 h-2.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <span className="whitespace-nowrap">Extend</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Visual Trail of Points: CSS accordion drawer */}
-      {renderAccordionDrawer()}
+      {/* Visual Trail of Points: CSS accordion drawer (only when incomplete) */}
+      {!card.completed && renderAccordionDrawer()}
     </div>
   );
 };

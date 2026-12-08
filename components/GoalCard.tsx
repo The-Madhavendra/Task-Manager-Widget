@@ -26,10 +26,23 @@ interface GoalCardProps {
   onMoveCardLayer: (sourceLayerId: string, targetLayerId: string, cardId: string) => void;
   onDragStartCard: (e: React.DragEvent, layerId: string, cardId: string) => void;
   onDragOverCard: (e: React.DragEvent, cardId: string) => void;
-  onDropOnCard: (e: React.DragEvent, targetLayerId: string, targetCardId: string) => void;
+  onDropOnCard: (
+    e: React.DragEvent | null,
+    targetLayerId: string,
+    targetCardId: string,
+    position?: "before" | "after",
+    sourceInfo?: { layerId: string; cardId: string }
+  ) => void;
+  onDragEndCard?: () => void;
+  onStartPointerDrag?: (e: React.PointerEvent, layerId: string, card: Card) => void;
+  isPointerDraggingThisCard?: boolean;
+  pointerHoverSide?: "before" | "after" | null;
+  isPointerHoverTarget?: boolean;
   compact?: boolean;
   themePreset?: import("@/types/priorityMap").WidgetThemePreset;
+  cardMinWidth?: number;
   onDeleteDeadlinePoint?: (cardId: string, entry: DeadlineHistoryEntry) => void;
+  onOpenTimeLogsModal?: (card: Card, layer: Layer) => void;
 }
 
 export const GoalCard: React.FC<GoalCardProps> = ({
@@ -53,12 +66,20 @@ export const GoalCard: React.FC<GoalCardProps> = ({
   onDragStartCard,
   onDragOverCard,
   onDropOnCard,
+  onDragEndCard,
+  onStartPointerDrag,
+  isPointerDraggingThisCard,
+  pointerHoverSide,
+  isPointerHoverTarget,
   compact = false,
   themePreset = "floating",
-  onDeleteDeadlinePoint
+  cardMinWidth,
+  onDeleteDeadlinePoint,
+  onOpenTimeLogsModal
 }) => {
   const [showMenu, setShowMenu] = useState(false);
   const [isDragTarget, setIsDragTarget] = useState(false);
+  const [dragSide, setDragSide] = useState<'left' | 'right' | null>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -283,6 +304,22 @@ export const GoalCard: React.FC<GoalCardProps> = ({
           <span>{card.completed ? "Project Incomplete" : "Project Completed"}</span>
         </button>
 
+        {/* Adjust Time Logs Option */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowMenu(false);
+            onOpenTimeLogsModal?.(card, layer);
+          }}
+          className="w-full text-left px-3 py-1.5 hover:bg-zinc-800 flex items-center gap-2 text-zinc-300 transition-colors"
+        >
+          <svg className="w-3.5 h-3.5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <span>Adjust time logs</span>
+        </button>
+
         <div className="border-t border-zinc-800 my-1" />
 
         <button
@@ -372,14 +409,15 @@ export const GoalCard: React.FC<GoalCardProps> = ({
         ref={cardContainerRef}
         onMouseEnter={handleCardMouseEnter}
         onMouseLeave={handleCardMouseLeave}
-        className="w-full"
+        className="w-full flex-shrink-0"
+        style={{
+          minWidth: `${Math.max(340, cardMinWidth || 340)}px`
+        }}
       >
         <div
           className={`group relative p-3 rounded-xl transition-all duration-200 border ${
             isActive
               ? "bg-zinc-900/90 border-zinc-700/80 shadow-lg"
-              : card.completed
-              ? "bg-zinc-950/80 border-zinc-800/80"
               : "bg-zinc-900/50 border-zinc-800/80 hover:bg-zinc-900/80"
           }`}
           style={{
@@ -388,7 +426,7 @@ export const GoalCard: React.FC<GoalCardProps> = ({
           }}
         >
           {/* Completed Project Stamp */}
-          {card.completed && (
+          {card.completed && stampConfig.enabled !== false && Boolean(stampConfig.imageUrl) && (
             <img
               src={stampConfig.imageUrl}
               alt="Completed Stamp"
@@ -478,6 +516,8 @@ export const GoalCard: React.FC<GoalCardProps> = ({
               layerColor={layer.color}
               onOpenExtendModal={onOpenExtendModal}
               compact={true}
+              isCompletedToday={isCompletedToday}
+              onToggleCompletedToday={() => onToggleCompletedToday?.(card.id)}
               onToggleComplete={() => onToggleComplete(layer.id, card.id)}
               onDeleteDeadlinePoint={(entry) => onDeleteDeadlinePoint?.(card.id, entry)}
             />
@@ -491,29 +531,69 @@ export const GoalCard: React.FC<GoalCardProps> = ({
   }
 
   // Expanded Kanban Card
+  const isTarget = isDragTarget || Boolean(isPointerHoverTarget);
+  const activeSide = dragSide || (pointerHoverSide === "before" ? "left" : pointerHoverSide === "after" ? "right" : null);
+
   return (
     <div
       ref={cardContainerRef}
+      data-card-id={card.id}
+      data-layer-id={layer.id}
       draggable
-      onDragStart={(e) => onDragStartCard(e, layer.id, card.id)}
+      onDragStart={(e) => {
+        const target = e.target as HTMLElement;
+        if (target.closest('button, input, textarea, a, select, [data-no-drag="true"]')) {
+          e.preventDefault();
+          return;
+        }
+        onDragStartCard(e, layer.id, card.id);
+      }}
+      onDragEnd={() => {
+        setIsDragTarget(false);
+        setDragSide(null);
+        onDragEndCard?.();
+      }}
       onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
         onDragOverCard(e, card.id);
         setIsDragTarget(true);
+        if (cardContainerRef.current) {
+          const rect = cardContainerRef.current.getBoundingClientRect();
+          const side = e.clientX > rect.left + rect.width / 2 ? "right" : "left";
+          setDragSide(side);
+        }
       }}
-      onDragLeave={() => setIsDragTarget(false)}
-      onDrop={(e) => {
+      onDragEnter={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+      }}
+      onDragLeave={() => {
         setIsDragTarget(false);
-        onDropOnCard(e, layer.id, card.id);
+        setDragSide(null);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = cardContainerRef.current?.getBoundingClientRect();
+        const side = dragSide || (rect && e.clientX > rect.left + rect.width / 2 ? "right" : "left");
+        setIsDragTarget(false);
+        setDragSide(null);
+        onDropOnCard(e, layer.id, card.id, side === "right" ? "after" : "before");
       }}
       onMouseEnter={handleCardMouseEnter}
       onMouseLeave={handleCardMouseLeave}
-      className={`glow-card relative flex flex-col justify-between p-3.5 rounded-xl border transition-all duration-150 ${
-        isDragTarget ? "drag-over-active" : ""
+      className={`glow-card relative flex flex-col justify-between p-3.5 rounded-xl border transition-all duration-150 select-none cursor-grab active:cursor-grabbing ${
+        isPointerDraggingThisCard ? "opacity-35 scale-[0.98] border-dashed border-zinc-600" : ""
+      } ${
+        isTarget ? "drag-over-active" : ""
+      } ${
+        isTarget && activeSide === "left" ? "border-l-indigo-400 ring-2 ring-indigo-500/50" : ""
+      } ${
+        isTarget && activeSide === "right" ? "border-r-indigo-400 ring-2 ring-indigo-500/50" : ""
       } ${
         isActive
           ? "border-zinc-700 shadow-md ring-1 bg-zinc-900/90"
-          : card.completed
-          ? "border-zinc-800/80 bg-zinc-950/80 hover:border-zinc-700/80"
           : "border-zinc-800/80 bg-zinc-900/85 hover:border-zinc-700/80"
       }`}
       style={{
@@ -523,7 +603,7 @@ export const GoalCard: React.FC<GoalCardProps> = ({
       }}
     >
       {/* Completed Stamp using Master Variables */}
-      {card.completed && (
+      {card.completed && stampConfig.enabled !== false && Boolean(stampConfig.imageUrl) && (
         <img
           src={stampConfig.imageUrl}
           alt="Completed Stamp"
@@ -543,34 +623,69 @@ export const GoalCard: React.FC<GoalCardProps> = ({
       )}
 
       <div className="relative z-10">
-        {/* Top bar: Active toggle, Options menu */}
-        <div className="flex items-center justify-between gap-1.5 mb-2">
-          {/* Set as Active Card Toggle */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onSetActive(layer.id, card.id);
-            }}
-            className={`px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide uppercase transition-all flex items-center gap-1 ${
-              isActive
-                ? "shadow-sm"
-                : "text-zinc-500 hover:text-zinc-300 bg-zinc-800/40 hover:bg-zinc-800"
-            }`}
-            style={{
-              backgroundColor: isActive ? `${layer.color}25` : undefined,
-              color: isActive ? layer.color : undefined,
-              border: isActive ? `1px solid ${layer.color}55` : "1px solid transparent"
-            }}
-            title={isActive ? "Current Active Goal for this layer" : "Click to set as Active Goal"}
-          >
-            <span>{isActive ? "★ Active" : "☆ Focus"}</span>
-          </button>
+        {/* Top bar: Drag Grip, Active toggle, Options menu */}
+        <div
+          onPointerDown={(e) => {
+            const target = e.target as HTMLElement;
+            if (target.closest('button, input, textarea, a, select, [data-no-drag="true"]')) {
+              return;
+            }
+            if (e.button === 0) {
+              onStartPointerDrag?.(e, layer.id, card);
+            }
+          }}
+          className="flex items-center justify-between gap-1.5 mb-2 touch-none"
+        >
+          <div className="flex items-center gap-1.5">
+            {/* Visual Drag Handle with Pointer Drag & Touch-none */}
+            <div
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                onStartPointerDrag?.(e, layer.id, card);
+              }}
+              className="p-1 rounded text-zinc-500 hover:text-zinc-200 cursor-grab active:cursor-grabbing hover:bg-zinc-800/80 transition-colors flex items-center justify-center flex-shrink-0 touch-none select-none"
+              title="Drag to reorder card or move between layers"
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="8" cy="6" r="1.5" />
+                <circle cx="16" cy="6" r="1.5" />
+                <circle cx="8" cy="12" r="1.5" />
+                <circle cx="16" cy="12" r="1.5" />
+                <circle cx="8" cy="18" r="1.5" />
+                <circle cx="16" cy="18" r="1.5" />
+              </svg>
+            </div>
+
+            {/* Set as Active Card Toggle */}
+            <button
+              type="button"
+              data-no-drag="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSetActive(layer.id, card.id);
+              }}
+              className={`px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide uppercase transition-all flex items-center gap-1 ${
+                isActive
+                  ? "shadow-sm"
+                  : "text-zinc-500 hover:text-zinc-300 bg-zinc-800/40 hover:bg-zinc-800"
+              }`}
+              style={{
+                backgroundColor: isActive ? `${layer.color}25` : undefined,
+                color: isActive ? layer.color : undefined,
+                border: isActive ? `1px solid ${layer.color}55` : "1px solid transparent"
+              }}
+              title={isActive ? "Current Active Goal for this layer" : "Click to set as Active Goal"}
+            >
+              <span>{isActive ? "★ Active" : "☆ Focus"}</span>
+            </button>
+          </div>
 
           {/* Quick Menu Button (Three dots) */}
           <button
             ref={menuButtonRef}
             type="button"
+            data-no-drag="true"
             onClick={(e) => {
               e.stopPropagation();
               if (showMenu) setShowMenu(false);
@@ -604,6 +719,7 @@ export const GoalCard: React.FC<GoalCardProps> = ({
         layerColor={layer.color}
         onOpenExtendModal={onOpenExtendModal}
         compact={false}
+        isCompletedToday={isCompletedToday}
         onToggleComplete={() => onToggleComplete(layer.id, card.id)}
         onDeleteDeadlinePoint={(entry) => onDeleteDeadlinePoint?.(card.id, entry)}
       />

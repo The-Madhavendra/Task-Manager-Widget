@@ -1,26 +1,33 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { Card, DeadlineHistoryEntry, Layer, MasterDimensionsConfig, PriorityMapData, ViewMode, TimeCommitmentConfig } from "@/types/priorityMap";
+import { Card, DailySubtask, DeadlineHistoryEntry, Layer, MasterDimensionsConfig, PriorityMapData, ViewMode, TimeCommitmentConfig } from "@/types/priorityMap";
 import { INITIAL_PRIORITY_DATA } from "@/lib/initialData";
 import {
   DEFAULT_MASTER_CONFIG,
   loadMasterConfig,
+  loadMasterConfigAsync,
   loadPriorityMapData,
+  loadPriorityMapDataAsync,
   saveMasterConfig,
   savePriorityMapData
 } from "@/lib/storage";
 import { positionTopRight, resizeForViewMode, setAlwaysOnTop, setAlwaysOnBottom, setSkipTaskbar, setMinimizable, enableAutostart } from "@/lib/tauriBridge";
-import { setCardDailyCompletion, syncDailyLogOnStartup } from "@/lib/dailyLog";
+import { saveToDisk } from "@/lib/diskStorage";
+import { loadDailyLogCsvAsync, setCardDailyCompletion, syncDailyLogOnStartup } from "@/lib/dailyLog";
 import { getThemeConfig, resolveWindowShellStyle } from "@/lib/theme";
 import {
   DailyCardTimersData,
   loadCardTimers,
+  loadCardTimersAsync,
   startCardTimer,
   pauseCardTimer,
+  pauseAllCardTimers,
   getCardTimer,
   markQuotaNotified,
-  sendQuotaReachedNotification
+  sendQuotaReachedNotification,
+  saveAdjustedTimeLogs,
+  TimeLogEntry
 } from "@/lib/cardTimers";
 import { getPeriodStorageKey, parseTimeCommitment } from "@/lib/timeCommitment";
 import { getTodayDateKey } from "@/lib/dailySubtasks";
@@ -33,6 +40,7 @@ import { EditCardModal } from "@/components/EditCardModal";
 import { ExtendDeadlineModal } from "@/components/ExtendDeadlineModal";
 import { LayerModal } from "@/components/LayerModal";
 import { MasterSettingsModal } from "@/components/MasterSettingsModal";
+import { AdjustTimeLogsModal } from "@/components/AdjustTimeLogsModal";
 
 export default function PriorityMapApp() {
   const [data, setData] = useState<PriorityMapData>(INITIAL_PRIORITY_DATA);
@@ -68,20 +76,60 @@ export default function PriorityMapApp() {
   }>({ isOpen: false, layer: null });
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [timeLogsModal, setTimeLogsModal] = useState<{
+    isOpen: boolean;
+    card: Card | null;
+    layer: Layer | null;
+  }>({ isOpen: false, card: null, layer: null });
 
   // Drag and Drop state for cards
   const [draggedCardInfo, setDraggedCardInfo] = useState<{
     layerId: string;
     cardId: string;
   } | null>(null);
+  const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
 
   // Load persistent data, master config & sync daily log on mount
   useEffect(() => {
+    // 1. Synchronous load for immediate initial render
     const loadedData = loadPriorityMapData();
-    savePriorityMapData(loadedData);
     setData(loadedData);
     setMasterConfig(loadMasterConfig());
     setCardTimersData(loadCardTimers());
+
+    // Clean up legacy detached subtask stores to eliminate ghost variables
+    saveToDisk("daily_subtasks.json", "{}").catch(() => {});
+    saveToDisk("deleted_subtasks.json", "[]").catch(() => {});
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("task_manager_daily_subtasks_v1");
+      localStorage.removeItem("task_manager_deleted_subtasks_v1");
+    }
+
+    // 2. Asynchronous permanent disk loading
+    loadPriorityMapDataAsync().then((diskData) => {
+      if (diskData && diskData.layers && diskData.layers.length > 0) {
+        setData(diskData);
+        const dailySync = syncDailyLogOnStartup(diskData.layers);
+        setCompletedTodayCardIds(dailySync.completedCardIdsForToday);
+      }
+    });
+
+    loadMasterConfigAsync().then((diskConfig) => {
+      if (diskConfig) {
+        setMasterConfig(diskConfig);
+      }
+    });
+
+    loadCardTimersAsync().then((diskTimers) => {
+      if (diskTimers) {
+        setCardTimersData(diskTimers);
+      }
+    });
+
+    loadDailyLogCsvAsync().then(() => {
+      const dailySync = syncDailyLogOnStartup(loadedData.layers);
+      setCompletedTodayCardIds(dailySync.completedCardIdsForToday);
+    });
 
     // Position window to top-right corner of screen by default
     positionTopRight();
@@ -99,12 +147,41 @@ export default function PriorityMapApp() {
     setCompletedTodayCardIds(dailySync.completedCardIdsForToday);
 
     const handleMin = () => setIsMinimized(true);
-    const handleClose = () => setIsClosed(true);
+    const handleClose = () => {
+      pauseAllCardTimers();
+      setIsClosed(true);
+    };
+    const handleShutdown = () => {
+      pauseAllCardTimers();
+    };
+
     window.addEventListener("widget:minimize", handleMin);
     window.addEventListener("widget:close", handleClose);
+    window.addEventListener("beforeunload", handleShutdown);
+    window.addEventListener("pagehide", handleShutdown);
+
+    let unlistenClose: (() => void) | undefined;
+    if (typeof window !== "undefined" && ("__TAURI_INTERNALS__" in window || "__TAURI__" in window)) {
+      import("@tauri-apps/api/window")
+        .then(({ getCurrentWindow }) => {
+          getCurrentWindow()
+            .onCloseRequested(() => {
+              pauseAllCardTimers();
+            })
+            .then((unlisten) => {
+              unlistenClose = unlisten;
+            })
+            .catch(() => {});
+        })
+        .catch(() => {});
+    }
+
     return () => {
       window.removeEventListener("widget:minimize", handleMin);
       window.removeEventListener("widget:close", handleClose);
+      window.removeEventListener("beforeunload", handleShutdown);
+      window.removeEventListener("pagehide", handleShutdown);
+      if (unlistenClose) unlistenClose();
     };
   }, []);
 
@@ -170,6 +247,19 @@ export default function PriorityMapApp() {
     setCardTimersData(updated);
   };
 
+  const handleOpenTimeLogsModal = (card: Card, layer: Layer) => {
+    setTimeLogsModal({
+      isOpen: true,
+      card,
+      layer
+    });
+  };
+
+  const handleSaveTimeLogs = (cardId: string, periodKey: string, logs: TimeLogEntry[]) => {
+    setCardTimersData((prev) => saveAdjustedTimeLogs(prev, periodKey, cardId, logs));
+    showToast("Time logs adjusted successfully");
+  };
+
   // Save changes to storage whenever data changes
   const updateDataAndPersist = useCallback((updater: (prev: PriorityMapData) => PriorityMapData) => {
     setData((prev) => {
@@ -223,6 +313,8 @@ export default function PriorityMapApp() {
   // Card Operations: Complete / Incomplete
   // Rule: completed tasks move to the last of the list
   const handleToggleComplete = (layerId: string, cardId: string) => {
+    let wasCompleted = false;
+
     updateDataAndPersist((prev) => ({
       layers: prev.layers.map((layer) => {
         if (layer.id !== layerId) return layer;
@@ -231,7 +323,12 @@ export default function PriorityMapApp() {
         if (!targetCard) return layer;
 
         const nextCompleted = !targetCard.completed;
-        const updatedCard = { ...targetCard, completed: nextCompleted };
+        wasCompleted = nextCompleted;
+        const updatedCard: Card = {
+          ...targetCard,
+          completed: nextCompleted,
+          completed_at: nextCompleted ? new Date().toISOString() : undefined
+        };
 
         const remaining = layer.cards.filter((c) => c.id !== cardId);
         let newIncomplete = remaining.filter((c) => !c.completed);
@@ -243,10 +340,10 @@ export default function PriorityMapApp() {
           newIncomplete.push(updatedCard);
         }
 
-        // If active card was completed, pass active status to first incomplete card or null
+        // If active card was completed, clear active focus so user chooses their next task in expanded view
         let nextActiveId = layer.active_id;
         if (nextCompleted && layer.active_id === cardId) {
-          nextActiveId = newIncomplete.length > 0 ? newIncomplete[0].id : null;
+          nextActiveId = null;
         }
 
         showToast(nextCompleted ? `Completed "${targetCard.title}"` : `Reopened "${targetCard.title}"`);
@@ -255,6 +352,31 @@ export default function PriorityMapApp() {
           ...layer,
           active_id: nextActiveId,
           cards: [...newIncomplete, ...newCompleted]
+        };
+      })
+    }));
+
+    // If marked complete in compact view, open expanded view so user can choose from incomplete tasks
+    if (viewMode === "compact" && wasCompleted) {
+      setViewMode("expanded");
+      resizeForViewMode(
+        "expanded",
+        masterConfig.expandedWidth,
+        masterConfig.expandedHeight
+      );
+    }
+  };
+
+  // Toggle hiding a layer from compact view
+  const handleToggleHideLayer = (layerId: string) => {
+    updateDataAndPersist((prev) => ({
+      layers: prev.layers.map((layer) => {
+        if (layer.id !== layerId) return layer;
+        const nextHidden = !layer.hidden;
+        showToast(nextHidden ? `Layer "${layer.title}" hidden from Compact View` : `Layer "${layer.title}" restored to Compact View`);
+        return {
+          ...layer,
+          hidden: nextHidden
         };
       })
     }));
@@ -348,6 +470,7 @@ export default function PriorityMapApp() {
       title,
       description,
       completed: false,
+      created_at: new Date().toISOString(),
       deadline_history: deadlineHistory
     };
 
@@ -572,10 +695,108 @@ export default function PriorityMapApp() {
     showToast("Deadline milestone deleted");
   };
 
+  // Subtasks checklist handlers directly tied to card.subtasks in PriorityMapData (SSOT)
+  const handleAddSubtask = (cardId: string, textOrTexts: string | string[]) => {
+    updateDataAndPersist((prev) => ({
+      layers: prev.layers.map((layer) => ({
+        ...layer,
+        cards: layer.cards.map((card) => {
+          if (card.id !== cardId) return card;
+          const current = card.subtasks ? [...card.subtasks] : [];
+          const texts = Array.isArray(textOrTexts) ? textOrTexts : [textOrTexts];
+          const newItems: DailySubtask[] = texts
+            .map((t) => (typeof t === "string" ? t.trim() : ""))
+            .filter(Boolean)
+            .map((text, idx) => ({
+              id: `subtask-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`,
+              text,
+              completed: false,
+              createdAt: new Date().toISOString()
+            }));
+          return {
+            ...card,
+            subtasks: [...current, ...newItems]
+          };
+        })
+      }))
+    }));
+  };
+
+  const handleToggleSubtask = (cardId: string, subtaskId: string) => {
+    updateDataAndPersist((prev) => ({
+      layers: prev.layers.map((layer) => ({
+        ...layer,
+        cards: layer.cards.map((card) => {
+          if (card.id !== cardId) return card;
+          const current = card.subtasks ? [...card.subtasks] : [];
+          let targetTask: DailySubtask | undefined;
+          let isNowCompleted = false;
+          const updated = current.map((st) => {
+            if (st.id === subtaskId) {
+              isNowCompleted = !st.completed;
+              targetTask = {
+                ...st,
+                completed: isNowCompleted,
+                completedAt: isNowCompleted ? new Date().toISOString() : undefined
+              };
+              return targetTask;
+            }
+            return st;
+          });
+          const incomplete = updated.filter((st) => !st.completed);
+          const completed = updated.filter((st) => st.completed);
+          let finalCompleted = completed;
+          let finalIncomplete = incomplete;
+          if (isNowCompleted && targetTask) {
+            finalCompleted = [targetTask, ...completed.filter((st) => st.id !== subtaskId)];
+          } else if (!isNowCompleted && targetTask) {
+            finalIncomplete = [...incomplete.filter((st) => st.id !== subtaskId), targetTask];
+          }
+          return {
+            ...card,
+            subtasks: [...finalIncomplete, ...finalCompleted]
+          };
+        })
+      }))
+    }));
+  };
+
+  const handleDeleteSubtask = (cardId: string, subtaskId: string) => {
+    updateDataAndPersist((prev) => ({
+      layers: prev.layers.map((layer) => ({
+        ...layer,
+        cards: layer.cards.map((card) => {
+          if (card.id !== cardId) return card;
+          return {
+            ...card,
+            subtasks: (card.subtasks || []).filter((st) => st.id !== subtaskId)
+          };
+        })
+      }))
+    }));
+  };
+
+  const handleReorderSubtasks = (cardId: string, reorderedTasks: DailySubtask[]) => {
+    updateDataAndPersist((prev) => ({
+      layers: prev.layers.map((layer) => ({
+        ...layer,
+        cards: layer.cards.map((card) => {
+          if (card.id !== cardId) return card;
+          return {
+            ...card,
+            subtasks: reorderedTasks
+          };
+        })
+      }))
+    }));
+  };
+
   // Drag and drop cards
   // Rule: moving a card to first position sets it as active
   const handleDragStartCard = (e: React.DragEvent, layerId: string, cardId: string) => {
     setDraggedCardInfo({ layerId, cardId });
+    e.dataTransfer.setData("application/card-id", cardId);
+    e.dataTransfer.setData("application/layer-id-source", layerId);
     e.dataTransfer.setData("text/plain", JSON.stringify({ layerId, cardId }));
     e.dataTransfer.effectAllowed = "move";
   };
@@ -586,14 +807,43 @@ export default function PriorityMapApp() {
   };
 
   const handleDropOnCard = (
-    e: React.DragEvent,
+    e: React.DragEvent | null,
     targetLayerId: string,
-    targetCardId: string
+    targetCardId: string,
+    position: "before" | "after" = "before",
+    sourceInfo?: { layerId: string; cardId: string }
   ) => {
-    e.preventDefault();
-    if (!draggedCardInfo) return;
-    const { layerId: srcLayerId, cardId: srcCardId } = draggedCardInfo;
-    if (srcCardId === targetCardId) return;
+    if (e?.preventDefault) e.preventDefault();
+    if (e?.stopPropagation) e.stopPropagation();
+
+    // Resolve source card & layer info from sourceInfo, state or dataTransfer
+    let srcLayerId = sourceInfo?.layerId || draggedCardInfo?.layerId;
+    let srcCardId = sourceInfo?.cardId || draggedCardInfo?.cardId;
+
+    if (!srcLayerId || !srcCardId) {
+      if (e?.dataTransfer) {
+        try {
+          const jsonStr = e.dataTransfer.getData("text/plain");
+          if (jsonStr) {
+            const parsed = JSON.parse(jsonStr);
+            srcLayerId = parsed.layerId;
+            srcCardId = parsed.cardId;
+          }
+        } catch {
+          // ignore
+        }
+        if (!srcLayerId || !srcCardId) {
+          srcCardId = e.dataTransfer.getData("application/card-id") || undefined;
+          srcLayerId = e.dataTransfer.getData("application/layer-id-source") || undefined;
+        }
+      }
+    }
+
+    if (!srcLayerId || !srcCardId) return;
+    if (srcCardId === targetCardId) {
+      setDraggedCardInfo(null);
+      return;
+    }
 
     updateDataAndPersist((prev) => {
       const srcLayer = prev.layers.find((l) => l.id === srcLayerId);
@@ -608,7 +858,9 @@ export default function PriorityMapApp() {
 
             const remaining = l.cards.filter((c) => c.id !== srcCardId);
             const targetIdx = remaining.findIndex((c) => c.id === targetCardId);
-            const insertIdx = targetIdx >= 0 ? targetIdx : 0;
+            if (targetIdx === -1) return l;
+
+            const insertIdx = position === "after" ? targetIdx + 1 : targetIdx;
 
             const inserted = [...remaining];
             inserted.splice(insertIdx, 0, card);
@@ -617,6 +869,10 @@ export default function PriorityMapApp() {
             let newActiveId = l.active_id;
             if (insertIdx === 0 && !card.completed) {
               newActiveId = card.id;
+            } else if (l.active_id === card.id && insertIdx > 0) {
+              // If active card moved away from first position, make first incomplete card active
+              const firstIncomplete = inserted.find((c) => !c.completed);
+              newActiveId = firstIncomplete ? firstIncomplete.id : null;
             }
 
             return { ...l, active_id: newActiveId, cards: inserted };
@@ -628,20 +884,23 @@ export default function PriorityMapApp() {
       return {
         layers: prev.layers.map((l) => {
           if (l.id === srcLayerId) {
+            const nextIncomplete = l.cards.filter((c) => c.id !== srcCardId && !c.completed);
             return {
               ...l,
-              active_id: l.active_id === srcCardId ? null : l.active_id,
+              active_id: l.active_id === srcCardId ? (nextIncomplete[0]?.id || null) : l.active_id,
               cards: l.cards.filter((c) => c.id !== srcCardId)
             };
           }
           if (l.id === targetLayerId) {
             const targetIdx = l.cards.findIndex((c) => c.id === targetCardId);
-            const insertIdx = targetIdx >= 0 ? targetIdx : 0;
+            const insertIdx = targetIdx >= 0 ? (position === "after" ? targetIdx + 1 : targetIdx) : 0;
             const newCards = [...l.cards];
             newCards.splice(insertIdx, 0, card);
 
             let newActiveId = l.active_id;
             if (insertIdx === 0 && !card.completed) {
+              newActiveId = card.id;
+            } else if (!newActiveId && !card.completed) {
               newActiveId = card.id;
             }
 
@@ -655,13 +914,66 @@ export default function PriorityMapApp() {
     setDraggedCardInfo(null);
   };
 
-  const handleDropOnLayer = (e: React.DragEvent, targetLayerId: string) => {
-    e.preventDefault();
-    if (!draggedCardInfo) return;
-    const { layerId: srcLayerId, cardId: srcCardId } = draggedCardInfo;
-    if (srcLayerId === targetLayerId) return;
+  const handleDropOnLayer = (
+    e: React.DragEvent | null,
+    targetLayerId: string,
+    sourceInfo?: { layerId: string; cardId: string }
+  ) => {
+    if (e?.preventDefault) e.preventDefault();
+    if (e?.stopPropagation) e.stopPropagation();
 
-    handleMoveCardLayer(srcLayerId, targetLayerId, srcCardId);
+    let srcLayerId = sourceInfo?.layerId || draggedCardInfo?.layerId;
+    let srcCardId = sourceInfo?.cardId || draggedCardInfo?.cardId;
+
+    if (!srcLayerId || !srcCardId) {
+      if (e?.dataTransfer) {
+        try {
+          const jsonStr = e.dataTransfer.getData("text/plain");
+          if (jsonStr) {
+            const parsed = JSON.parse(jsonStr);
+            srcLayerId = parsed.layerId;
+            srcCardId = parsed.cardId;
+          }
+        } catch {
+          // ignore
+        }
+        if (!srcLayerId || !srcCardId) {
+          srcCardId = e.dataTransfer.getData("application/card-id") || undefined;
+          srcLayerId = e.dataTransfer.getData("application/layer-id-source") || undefined;
+        }
+      }
+    }
+
+    if (!srcLayerId || !srcCardId) return;
+
+    if (srcLayerId === targetLayerId) {
+      // Same layer: move to end of incomplete cards
+      updateDataAndPersist((prev) => ({
+        layers: prev.layers.map((l) => {
+          if (l.id !== targetLayerId) return l;
+          const card = l.cards.find((c) => c.id === srcCardId);
+          if (!card) return l;
+
+          const remainingIncomplete = l.cards.filter((c) => c.id !== srcCardId && !c.completed);
+          const remainingCompleted = l.cards.filter((c) => c.id !== srcCardId && c.completed);
+
+          const newCards = card.completed
+            ? [...remainingIncomplete, ...remainingCompleted, card]
+            : [...remainingIncomplete, card, ...remainingCompleted];
+
+          let newActiveId = l.active_id;
+          if (l.active_id === srcCardId && remainingIncomplete.length > 0) {
+            newActiveId = remainingIncomplete[0].id;
+          }
+
+          return { ...l, active_id: newActiveId, cards: newCards };
+        })
+      }));
+    } else {
+      // Cross-layer transfer
+      handleMoveCardLayer(srcLayerId, targetLayerId, srcCardId);
+    }
+
     setDraggedCardInfo(null);
   };
 
@@ -689,39 +1001,73 @@ export default function PriorityMapApp() {
     title: string,
     color: string,
     timeCommitment?: string,
-    timeCommitmentConfig?: TimeCommitmentConfig
+    timeCommitmentConfig?: TimeCommitmentConfig,
+    connectionOption?: string | null
   ) => {
-    if (id) {
-      updateDataAndPersist((prev) => ({
-        layers: prev.layers.map((l) =>
-          l.id === id
-            ? {
-                ...l,
-                title,
-                color,
-                time_commitment: timeCommitment,
-                time_commitment_config: timeCommitmentConfig
-              }
-            : l
-        )
-      }));
-      showToast(`Updated layer "${title}"`);
-    } else {
-      const newLayerId = `layer_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-      const newLayer: Layer = {
-        id: newLayerId,
-        title,
-        color,
-        time_commitment: timeCommitment,
-        time_commitment_config: timeCommitmentConfig,
-        active_id: null,
-        cards: []
-      };
-      updateDataAndPersist((prev) => ({
-        layers: [...prev.layers, newLayer]
-      }));
-      showToast(`Created layer "${title}"`);
-    }
+    updateDataAndPersist((prev) => {
+      let targetGroupId: string | undefined = undefined;
+
+      if (connectionOption && connectionOption !== "none") {
+        if (connectionOption.startsWith("new_with_")) {
+          targetGroupId = `group_${Date.now()}`;
+          const otherLayerId = connectionOption.replace("new_with_", "");
+          prev = {
+            ...prev,
+            layers: prev.layers.map((l) =>
+              l.id === otherLayerId ? { ...l, groupId: targetGroupId } : l
+            )
+          };
+        } else {
+          targetGroupId = connectionOption;
+        }
+      }
+
+      if (id) {
+        const oldLayer = prev.layers.find((l) => l.id === id);
+        const oldGroupId = oldLayer?.groupId;
+
+        let updatedLayers = prev.layers.map((l) => {
+          if (l.id !== id) return l;
+          return {
+            ...l,
+            title,
+            color,
+            time_commitment: timeCommitment,
+            time_commitment_config: timeCommitmentConfig,
+            groupId: targetGroupId
+          };
+        });
+
+        // If old group now has only 1 layer remaining, clean up its groupId
+        if (oldGroupId && oldGroupId !== targetGroupId) {
+          const remainingInOld = updatedLayers.filter((l) => l.groupId === oldGroupId);
+          if (remainingInOld.length <= 1) {
+            updatedLayers = updatedLayers.map((l) =>
+              l.groupId === oldGroupId ? { ...l, groupId: undefined } : l
+            );
+          }
+        }
+
+        return { layers: updatedLayers };
+      } else {
+        const newLayerId = `layer_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+        const newLayer: Layer = {
+          id: newLayerId,
+          title,
+          color,
+          time_commitment: timeCommitment,
+          time_commitment_config: timeCommitmentConfig,
+          active_id: null,
+          cards: [],
+          groupId: targetGroupId
+        };
+        return {
+          layers: [...prev.layers, newLayer]
+        };
+      }
+    });
+
+    showToast(id ? `Updated layer "${title}"` : `Created layer "${title}"`);
   };
 
   const handleDeleteLayer = (layerId: string) => {
@@ -729,9 +1075,20 @@ export default function PriorityMapApp() {
     if (!confirm(`Are you sure you want to delete layer "${layer?.title}" and its cards?`)) {
       return;
     }
-    updateDataAndPersist((prev) => ({
-      layers: prev.layers.filter((l) => l.id !== layerId)
-    }));
+    updateDataAndPersist((prev) => {
+      const filtered = prev.layers.filter((l) => l.id !== layerId);
+      if (layer?.groupId) {
+        const remaining = filtered.filter((l) => l.groupId === layer.groupId);
+        if (remaining.length <= 1) {
+          return {
+            layers: filtered.map((l) =>
+              l.groupId === layer.groupId ? { ...l, groupId: undefined } : l
+            )
+          };
+        }
+      }
+      return { layers: filtered };
+    });
     showToast("Deleted layer");
   };
 
@@ -774,11 +1131,27 @@ export default function PriorityMapApp() {
 
   return (
     <main
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+      }}
+      onDragEnter={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+      }}
       className="w-screen h-screen flex flex-col select-none group/widget relative bg-transparent overflow-hidden p-0"
     >
       {/* Frosted Acrylic Glass Window Shell - Straight edges without corner clipping */}
       <div
         style={windowShellStyle}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+        }}
+        onDragEnter={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+        }}
         className={`w-full h-full flex flex-col overflow-hidden relative ${
           masterConfig.windowCustomStyle ? "" : currentTheme.styles.windowShell
         }`}
@@ -803,7 +1176,17 @@ export default function PriorityMapApp() {
       )}
 
       {/* Primary Dynamic Content Area (Compact vs Expanded Horizontal Kanban) */}
-      <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative z-20">
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+        }}
+        onDragEnter={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+        }}
+        className="flex-1 flex flex-col min-h-0 overflow-hidden relative z-20"
+      >
         {viewMode === "compact" ? (
           <div className="w-full flex-1 min-h-0 flex flex-col max-w-md mx-auto pb-0 relative">
             {/* Settings icon in compact view: smoothly fades in/out on widget hover, aligned to the right */}
@@ -839,6 +1222,7 @@ export default function PriorityMapApp() {
             <CompactView
               layers={data.layers}
               stampConfig={masterConfig.stamp}
+              masterConfig={masterConfig}
               completedTodayCardIds={completedTodayCardIds}
               themePreset={masterConfig.themePreset}
               cardTimersData={cardTimersData}
@@ -857,7 +1241,16 @@ export default function PriorityMapApp() {
                 setIsAddCardOpen(true);
               }}
               onToggleViewMode={handleToggleViewMode}
+              onExpandLayerGroup={(groupId) => {
+                setExpandedGroupId(groupId);
+                setViewMode("expanded");
+              }}
               onDeleteDeadlinePoint={handleDeleteDeadlinePoint}
+              onOpenTimeLogsModal={handleOpenTimeLogsModal}
+              onAddSubtask={handleAddSubtask}
+              onToggleSubtask={handleToggleSubtask}
+              onDeleteSubtask={handleDeleteSubtask}
+              onReorderSubtasks={handleReorderSubtasks}
             />
           </div>
         ) : (
@@ -865,8 +1258,13 @@ export default function PriorityMapApp() {
             layers={data.layers}
             masterConfig={masterConfig}
             completedTodayCardIds={completedTodayCardIds}
+            cardTimersData={cardTimersData}
+            initialExpandedGroupId={expandedGroupId}
+            onToggleCardTimer={handleToggleCardTimer}
+            onOpenTimeLogsModal={handleOpenTimeLogsModal}
             onToggleCompletedToday={handleToggleCompletedToday}
             onToggleComplete={handleToggleComplete}
+            onToggleHideLayer={handleToggleHideLayer}
             onSetActive={handleSetActive}
             onOpenEditModal={(layerId, card) =>
               setEditCardModal({ isOpen: true, card, layerId })
@@ -887,6 +1285,7 @@ export default function PriorityMapApp() {
             onDragOverCard={handleDragOverCard}
             onDropOnCard={handleDropOnCard}
             onDropOnLayer={handleDropOnLayer}
+            onDragEndCard={() => setDraggedCardInfo(null)}
             onDeleteDeadlinePoint={handleDeleteDeadlinePoint}
           />
         )}
@@ -929,10 +1328,28 @@ export default function PriorityMapApp() {
 
       <LayerModal
         layer={layerModal.layer}
+        allLayers={data.layers}
         isOpen={layerModal.isOpen}
         onClose={() => setLayerModal({ isOpen: false, layer: null })}
         onSaveLayer={handleSaveLayer}
       />
+
+      {timeLogsModal.card && timeLogsModal.layer && (
+        <AdjustTimeLogsModal
+          card={timeLogsModal.card}
+          layer={timeLogsModal.layer}
+          periodKey={getPeriodStorageKey(
+            parseTimeCommitment(
+              timeLogsModal.layer.time_commitment_config,
+              timeLogsModal.layer.time_commitment
+            ).period
+          )}
+          isOpen={timeLogsModal.isOpen}
+          cardTimersData={cardTimersData}
+          onClose={() => setTimeLogsModal({ isOpen: false, card: null, layer: null })}
+          onSaveLogs={handleSaveTimeLogs}
+        />
+      )}
 
       {/* Master Settings & Customizer Modal */}
       <MasterSettingsModal

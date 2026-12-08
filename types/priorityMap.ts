@@ -19,7 +19,10 @@ export interface Card {
   time_commitment?: string; // e.g. "3-4 hrs", "30-60 min/day", "1 hr/week"
   time_commitment_config?: TimeCommitmentConfig;
   completed: boolean;
+  completed_at?: string;
+  created_at?: string;
   deadline_history: DeadlineHistoryEntry[];
+  subtasks?: DailySubtask[];
 }
 
 export interface Layer {
@@ -30,6 +33,8 @@ export interface Layer {
   time_commitment_config?: TimeCommitmentConfig;
   active_id: string | null;
   cards: Card[];
+  hidden?: boolean; // When true, hidden in compact view and faded in expanded view
+  groupId?: string; // ID of the connected group this layer belongs to
 }
 
 export interface PriorityMapData {
@@ -61,6 +66,7 @@ export type ViewMode = 'compact' | 'expanded';
 export type WidgetThemePreset = 'floating' | 'glass' | 'opaque';
 
 export interface CompletedStampConfig {
+  enabled?: boolean; // When false, completed stamp graphic is removed/hidden
   imageUrl: string;
   width: number; // in pixels
   height: number; // in pixels

@@ -19,16 +19,25 @@ interface MasterSettingsModalProps {
 
 const STAMP_PRESETS = [
   {
+    id: "none",
+    name: "None (No Stamp)",
+    url: "",
+    desc: "Remove completed stamp"
+  },
+  {
+    id: "classic",
     name: "Classic Green Stamp",
     url: "/completed.png",
     desc: "Authentic green rubber stamp"
   },
   {
+    id: "gold",
     name: "Gold Verified Seal",
     url: "/completed_gold.svg",
     desc: "Metallic golden award seal"
   },
   {
+    id: "crimson",
     name: "Crimson Red Stamp",
     url: "/completed_red.svg",
     desc: "Bold red ink stamp"
@@ -779,36 +788,112 @@ export const MasterSettingsModal: React.FC<MasterSettingsModalProps> = ({
           {/* TAB 1: COMPLETED STAMP */}
           {activeTab === "stamp" && (
             <div className="space-y-4">
+              {/* Master Stamp Toggle */}
+              <div className="flex items-center justify-between p-3 rounded-xl bg-zinc-950/70 border border-zinc-800">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-zinc-200">
+                      Show Completed Stamp on Cards
+                    </span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-medium ${
+                        draftConfig.stamp.enabled !== false && Boolean(draftConfig.stamp.imageUrl)
+                          ? "bg-emerald-950/60 text-emerald-400 border border-emerald-500/30"
+                          : "bg-rose-950/40 text-rose-400 border border-rose-500/30"
+                      }`}
+                    >
+                      {draftConfig.stamp.enabled !== false && Boolean(draftConfig.stamp.imageUrl) ? "ENABLED" : "REMOVED"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Display a rubber stamp or seal overlay on project cards when marked complete
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const isCurrentlyActive = draftConfig.stamp.enabled !== false && Boolean(draftConfig.stamp.imageUrl);
+                    if (isCurrentlyActive) {
+                      setDraftConfig({
+                        ...draftConfig,
+                        stamp: { ...draftConfig.stamp, enabled: false }
+                      });
+                    } else {
+                      setDraftConfig({
+                        ...draftConfig,
+                        stamp: {
+                          ...draftConfig.stamp,
+                          enabled: true,
+                          imageUrl: draftConfig.stamp.imageUrl || "/completed.png"
+                        }
+                      });
+                    }
+                  }}
+                  className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                    draftConfig.stamp.enabled !== false && Boolean(draftConfig.stamp.imageUrl)
+                      ? "bg-emerald-500"
+                      : "bg-zinc-700"
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                      draftConfig.stamp.enabled !== false && Boolean(draftConfig.stamp.imageUrl)
+                        ? "translate-x-5"
+                        : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
+
               {/* Image Selector */}
               <div>
                 <label className="block text-zinc-300 font-medium mb-1.5">
                   Select Completed Stamp Image
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {STAMP_PRESETS.map((p) => {
-                    const isSelected = draftConfig.stamp.imageUrl === p.url;
+                    const isNone = p.id === "none";
+                    const isSelected = isNone
+                      ? draftConfig.stamp.enabled === false || !draftConfig.stamp.imageUrl
+                      : draftConfig.stamp.enabled !== false && draftConfig.stamp.imageUrl === p.url;
+
                     return (
                       <button
-                        key={p.url}
+                        key={p.name}
                         type="button"
-                        onClick={() =>
-                          setDraftConfig({
-                            ...draftConfig,
-                            stamp: { ...draftConfig.stamp, imageUrl: p.url }
-                          })
-                        }
-                        className={`p-2.5 rounded-xl border flex flex-col items-center gap-1.5 text-center transition-all ${
+                        onClick={() => {
+                          if (isNone) {
+                            setDraftConfig({
+                              ...draftConfig,
+                              stamp: { ...draftConfig.stamp, enabled: false, imageUrl: "" }
+                            });
+                          } else {
+                            setDraftConfig({
+                              ...draftConfig,
+                              stamp: { ...draftConfig.stamp, enabled: true, imageUrl: p.url }
+                            });
+                          }
+                        }}
+                        className={`p-2.5 rounded-xl border flex flex-col items-center gap-1.5 text-center transition-all group ${
                           isSelected
-                            ? "border-emerald-400 bg-emerald-950/20 shadow-md ring-1 ring-emerald-500/50"
+                            ? isNone
+                              ? "border-rose-400 bg-rose-950/20 shadow-md ring-1 ring-rose-500/50"
+                              : "border-emerald-400 bg-emerald-950/20 shadow-md ring-1 ring-emerald-500/50"
                             : "border-zinc-800 bg-zinc-950/50 hover:border-zinc-700"
                         }`}
                       >
                         <div className="w-12 h-12 flex items-center justify-center p-1 bg-zinc-900 rounded-lg">
-                          <img
-                            src={p.url}
-                            alt={p.name}
-                            className="max-w-full max-h-full object-contain"
-                          />
+                          {isNone ? (
+                            <svg className={`w-6 h-6 transition-colors ${isSelected ? "text-rose-400" : "text-zinc-500 group-hover:text-zinc-300"}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+                            </svg>
+                          ) : (
+                            <img
+                              src={p.url}
+                              alt={p.name}
+                              className="max-w-full max-h-full object-contain"
+                            />
+                          )}
                         </div>
                         <span className="text-[11px] font-semibold text-zinc-200">
                           {p.name}
@@ -821,20 +906,44 @@ export const MasterSettingsModal: React.FC<MasterSettingsModalProps> = ({
                   })}
                 </div>
 
-                {/* Custom URL Input */}
+                {/* Custom URL Input & Quick Remove */}
                 <div className="mt-2.5">
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-zinc-400 text-[11px]">Or custom image URL / file path:</span>
+                    {(draftConfig.stamp.enabled !== false && Boolean(draftConfig.stamp.imageUrl)) ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftConfig({
+                            ...draftConfig,
+                            stamp: { ...draftConfig.stamp, enabled: false, imageUrl: "" }
+                          })
+                        }
+                        className="text-[11px] text-rose-400 hover:text-rose-300 font-medium flex items-center gap-1 transition-colors hover:underline"
+                      >
+                        <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                        </svg>
+                        Remove Stamp
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-zinc-500 italic">No stamp active</span>
+                    )}
                   </div>
                   <input
                     type="text"
                     value={draftConfig.stamp.imageUrl}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const val = e.target.value;
                       setDraftConfig({
                         ...draftConfig,
-                        stamp: { ...draftConfig.stamp, imageUrl: e.target.value }
-                      })
-                    }
+                        stamp: {
+                          ...draftConfig.stamp,
+                          imageUrl: val,
+                          enabled: Boolean(val.trim())
+                        }
+                      });
+                    }}
                     placeholder="/completed.png or https://example.com/stamp.png"
                     className="w-full px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-700 text-zinc-200 font-mono text-xs focus:border-indigo-500 focus:outline-none"
                   />
@@ -843,8 +952,15 @@ export const MasterSettingsModal: React.FC<MasterSettingsModalProps> = ({
 
               {/* Stamp Adjustment Sliders */}
               <div className="p-3.5 rounded-xl bg-zinc-950/60 border border-zinc-800 space-y-3">
-                <div className="font-semibold text-zinc-200 text-xs pb-1 border-b border-zinc-800">
-                  Stamp Position & Dimensions
+                <div className="flex items-center justify-between pb-1 border-b border-zinc-800">
+                  <span className="font-semibold text-zinc-200 text-xs">
+                    Stamp Position & Dimensions
+                  </span>
+                  {(draftConfig.stamp.enabled === false || !draftConfig.stamp.imageUrl) && (
+                    <span className="text-[10px] text-zinc-500 font-mono">
+                      (Stamp is currently hidden)
+                    </span>
+                  )}
                 </div>
 
                 {/* Size */}
@@ -961,22 +1077,31 @@ export const MasterSettingsModal: React.FC<MasterSettingsModalProps> = ({
                   Live Stamp Preview:
                 </span>
                 <div className="relative p-3.5 rounded-xl border border-zinc-700 bg-zinc-900/90 overflow-hidden max-w-sm mx-auto">
-                  <img
-                    src={draftConfig.stamp.imageUrl}
-                    alt="Stamp Preview"
-                    style={{
-                      position: "absolute",
-                      top: `${draftConfig.stamp.topOffset}px`,
-                      right: `${draftConfig.stamp.rightOffset}px`,
-                      width: `${draftConfig.stamp.width}px`,
-                      height: `${draftConfig.stamp.height}px`,
-                      transform: `rotate(${draftConfig.stamp.rotation}deg)`,
-                      opacity: draftConfig.stamp.opacity,
-                      objectFit: "contain",
-                      pointerEvents: "none",
-                      zIndex: 20
-                    }}
-                  />
+                  {draftConfig.stamp.enabled !== false && Boolean(draftConfig.stamp.imageUrl) ? (
+                    <img
+                      src={draftConfig.stamp.imageUrl}
+                      alt="Stamp Preview"
+                      style={{
+                        position: "absolute",
+                        top: `${draftConfig.stamp.topOffset}px`,
+                        right: `${draftConfig.stamp.rightOffset}px`,
+                        width: `${draftConfig.stamp.width}px`,
+                        height: `${draftConfig.stamp.height}px`,
+                        transform: `rotate(${draftConfig.stamp.rotation}deg)`,
+                        opacity: draftConfig.stamp.opacity,
+                        objectFit: "contain",
+                        pointerEvents: "none",
+                        zIndex: 20
+                      }}
+                    />
+                  ) : (
+                    <div className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded text-[10px] font-medium bg-zinc-800/90 text-zinc-400 border border-zinc-700/80 flex items-center gap-1 z-20">
+                      <svg className="w-3 h-3 text-rose-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+                      </svg>
+                      No Stamp (Removed)
+                    </div>
+                  )}
                   <div className="relative z-10">
                     <span className="text-[10px] uppercase font-bold text-emerald-400 bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-500/30">
                       ★ Active Focus
@@ -985,10 +1110,12 @@ export const MasterSettingsModal: React.FC<MasterSettingsModalProps> = ({
                       Sample Goal Card
                     </h4>
                     <p className="text-xs text-zinc-400 mt-0.5">
-                      This preview reflects live stamp size, position, and rotation.
+                      {draftConfig.stamp.enabled !== false && Boolean(draftConfig.stamp.imageUrl)
+                        ? "This preview reflects live stamp size, position, and rotation."
+                        : "Stamp graphic is removed. Cards will render cleanly without any stamp."}
                     </p>
                     <div className="mt-2 text-[10px] text-zinc-400 font-mono">
-                      ⏱ 3-4 hrs • Deadline: Oct 25 (10d left)
+                      ⏱ 3-4 hrs • Completed on Oct 18 in 7 days
                     </div>
                   </div>
                 </div>

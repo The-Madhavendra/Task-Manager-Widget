@@ -117,6 +117,8 @@ export function formatDailyLogCsv(entries: DailyLogEntry[]): string {
   return rows.join("\n");
 }
 
+import { loadFromDisk, saveToDisk } from "./diskStorage";
+
 /**
  * Load raw CSV from localStorage
  */
@@ -137,12 +139,31 @@ export function loadDailyLogCsv(): string {
 }
 
 /**
- * Save raw CSV to localStorage
+ * Asynchronously loads daily log CSV from disk first, falling back to localStorage
+ */
+export async function loadDailyLogCsvAsync(): Promise<string> {
+  try {
+    const diskContent = await loadFromDisk("daily_log.csv");
+    if (diskContent && diskContent.trim().length > 0) {
+      saveDailyLogCsv(diskContent);
+      return diskContent;
+    }
+  } catch (err) {
+    console.warn("Failed to load daily log from disk:", err);
+  }
+  const local = loadDailyLogCsv();
+  saveToDisk("daily_log.csv", local).catch(() => {});
+  return local;
+}
+
+/**
+ * Save raw CSV to localStorage and physical disk
  */
 export function saveDailyLogCsv(csv: string): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(DAILY_LOG_STORAGE_KEY, csv);
+    saveToDisk("daily_log.csv", csv).catch(() => {});
   } catch (err) {
     console.error("Could not save daily log CSV:", err);
   }

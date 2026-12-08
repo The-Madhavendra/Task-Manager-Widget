@@ -1,4 +1,5 @@
 import { DailySubtask, PersistentSubtasksData, DailySubtasksData } from "@/types/priorityMap";
+import { loadFromDisk, saveToDisk } from "./diskStorage";
 
 export const DAILY_SUBTASKS_STORAGE_KEY = "task_manager_daily_subtasks_v1";
 export const DELETED_SUBTASKS_STORAGE_KEY = "task_manager_deleted_subtasks_v1";
@@ -61,6 +62,7 @@ export function recordDeletedSubtask(task: DailySubtask): void {
       deletedAt: new Date().toISOString()
     });
     localStorage.setItem(DELETED_SUBTASKS_STORAGE_KEY, JSON.stringify(list, null, 2));
+    saveToDisk("deleted_subtasks.json", JSON.stringify(list, null, 2)).catch(() => {});
   } catch (err) {
     console.warn("Failed to record deleted subtask:", err);
   }
@@ -69,7 +71,7 @@ export function recordDeletedSubtask(task: DailySubtask): void {
 /**
  * Load all subtasks from localStorage.
  * Automatically migrates legacy date-keyed maps `{ [date]: { [layerId]: subtasks } }`
- * into a single persistent per-layer map `{ [layerId]: subtasks }` so tasks persist daily.
+ * into a single persistent map `{ [id]: subtasks }` so tasks persist daily.
  */
 export function loadAllDailySubtasks(): DailySubtasksData {
   if (typeof window === "undefined") return {};
@@ -113,45 +115,67 @@ export function loadAllDailySubtasks(): DailySubtasksData {
 }
 
 /**
- * Save all persistent subtasks to localStorage
+ * Asynchronously loads subtasks from physical disk first, falling back to localStorage.
+ */
+export async function loadAllDailySubtasksAsync(): Promise<DailySubtasksData> {
+  try {
+    const diskContent = await loadFromDisk("daily_subtasks.json");
+    if (diskContent) {
+      const parsed = JSON.parse(diskContent) as DailySubtasksData;
+      if (parsed && typeof parsed === "object") {
+        saveAllDailySubtasks(parsed); // Sync to localStorage
+        return parsed;
+      }
+    }
+  } catch (err) {
+    console.warn("Failed to load daily subtasks from disk:", err);
+  }
+  const local = loadAllDailySubtasks();
+  saveToDisk("daily_subtasks.json", JSON.stringify(local, null, 2)).catch(() => {});
+  return local;
+}
+
+/**
+ * Save all persistent subtasks to localStorage and physical disk
  */
 export function saveAllDailySubtasks(data: DailySubtasksData): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(DAILY_SUBTASKS_STORAGE_KEY, JSON.stringify(data, null, 2));
+    saveToDisk("daily_subtasks.json", JSON.stringify(data, null, 2)).catch(() => {});
   } catch (err) {
     console.error("Failed to save subtasks to storage:", err);
   }
 }
 
 /**
- * Get the persistent subtask list for a layer.
- * Compatible with either (data, layerId) or (data, date, layerId).
- * Returns uncompleted tasks followed by completed tasks sorted by completion time.
+ * Get the persistent subtask list for a card (or fallback layer).
+ * Compatible with (data, cardId, fallbackLayerId?) or legacy (data, date, layerId).
+ * Returns uncompleted tasks followed by completed tasks.
  */
 export function getDailySubtasks(
   data: DailySubtasksData,
-  arg2: string,
-  arg3?: string
+  primaryId: string,
+  secondaryId?: string
 ): DailySubtask[] {
-  // Support both (data, layerId) and (data, date, layerId)
-  const layerId = arg3 ? arg3 : arg2;
-  const directTasks = (data as any)[layerId];
-  const legacyTasks = (data as any)[arg2]?.[layerId];
-  const tasks: DailySubtask[] = Array.isArray(directTasks)
-    ? directTasks
-    : Array.isArray(legacyTasks)
-    ? legacyTasks
-    : [];
+  // Check primaryId (usually cardId)
+  let directTasks = (data as any)[primaryId];
+  // If not found and secondaryId provided (fallback layerId or date)
+  if ((!directTasks || directTasks.length === 0) && secondaryId) {
+    const fallbackTasks = (data as any)[secondaryId];
+    if (Array.isArray(fallbackTasks) && fallbackTasks.length > 0) {
+      directTasks = fallbackTasks;
+    }
+  }
 
+  // Also check legacy date-nested structure
+  if (!directTasks && secondaryId && (data as any)[primaryId]?.[secondaryId]) {
+    directTasks = (data as any)[primaryId][secondaryId];
+  }
+
+  const tasks: DailySubtask[] = Array.isArray(directTasks) ? directTasks : [];
   const uncompleted = tasks.filter((t) => !t.completed);
-  const completed = tasks
-    .filter((t) => t.completed)
-    .sort((a, b) => {
-      const timeA = a.completedAt ? new Date(a.completedAt).getTime() : 0;
-      const timeB = b.completedAt ? new Date(b.completedAt).getTime() : 0;
-      return timeB - timeA;
-    });
+  const completed = tasks.filter((t) => t.completed);
 
   return [...uncompleted, ...completed];
 }
@@ -192,6 +216,91 @@ export function addDailySubtask(
 }
 
 /**
+ * Add multiple persistent subtasks for a layer in bulk with creation timestamps
+ */
+export function addBulkDailySubtasks(
+  prevData: DailySubtasksData,
+  arg2: string,
+  arg3: string | string[],
+  arg4?: string | string[]
+): { updatedData: DailySubtasksData; newSubtasks: DailySubtask[] } {
+  // Support both (prev, layerId, texts) and (prev, date, layerId, texts)
+  const layerId = arg4 !== undefined ? (arg3 as string) : arg2;
+  const rawTexts = arg4 !== undefined ? arg4 : arg3;
+  const textArray = Array.isArray(rawTexts) ? rawTexts : [rawTexts];
+
+  const cleanTexts = textArray
+    .map((t) => (typeof t === "string" ? t.trim() : ""))
+    .filter((t) => t.length > 0);
+
+  if (cleanTexts.length === 0) {
+    return { updatedData: prevData, newSubtasks: [] };
+  }
+
+  const currentLayerTasks = Array.isArray((prevData as any)[layerId])
+    ? [...(prevData as any)[layerId]]
+    : [];
+
+  const baseTime = Date.now();
+  const newSubtasks: DailySubtask[] = cleanTexts.map((text, idx) => ({
+    id: `subtask-${baseTime}-${idx}-${Math.random().toString(36).substring(2, 6)}`,
+    text,
+    completed: false,
+    createdAt: new Date(baseTime + idx * 10).toISOString()
+  }));
+
+  currentLayerTasks.push(...newSubtasks);
+
+  const updatedData: DailySubtasksData = {
+    ...prevData,
+    [layerId]: currentLayerTasks
+  };
+
+  saveAllDailySubtasks(updatedData);
+  return { updatedData, newSubtasks };
+}
+
+/**
+ * Reorders persistent subtasks for a layer and commits to localStorage
+ */
+export function reorderDailySubtasks(
+  prevData: DailySubtasksData,
+  layerId: string,
+  reorderedTasks: DailySubtask[]
+): DailySubtasksData {
+  const currentLayerTasks: DailySubtask[] = Array.isArray((prevData as any)[layerId])
+    ? [...(prevData as any)[layerId]]
+    : [];
+
+  const taskMap = new Map<string, DailySubtask>();
+  for (const t of currentLayerTasks) {
+    taskMap.set(t.id, t);
+  }
+
+  const result: DailySubtask[] = [];
+  for (const t of reorderedTasks) {
+    const existing = taskMap.get(t.id);
+    if (existing) {
+      result.push(existing);
+      taskMap.delete(t.id);
+    }
+  }
+
+  // Any remaining tasks not explicitly in reorderedTasks are safely preserved at end
+  for (const remaining of taskMap.values()) {
+    result.push(remaining);
+  }
+
+  const updatedData: DailySubtasksData = {
+    ...prevData,
+    [layerId]: result
+  };
+
+  saveAllDailySubtasks(updatedData);
+  return updatedData;
+}
+
+/**
  * Toggle completion of a persistent subtask with completion timestamp
  */
 export function toggleDailySubtask(
@@ -209,22 +318,43 @@ export function toggleDailySubtask(
     : [];
 
   let completed = false;
+  let targetTask: DailySubtask | undefined;
   const updatedTasks = currentLayerTasks.map((t) => {
     if (t.id === subtaskId) {
       const nextCompleted = !t.completed;
       completed = nextCompleted;
-      return {
+      targetTask = {
         ...t,
         completed: nextCompleted,
         completedAt: nextCompleted ? new Date().toISOString() : undefined
       };
+      return targetTask;
     }
     return t;
   });
 
+  // Separate into incomplete vs completed
+  const uncompleted = updatedTasks.filter((t) => !t.completed);
+  const completedTasks = updatedTasks.filter((t) => t.completed);
+
+  // If newly completed: place at the top of the completed section (most recently completed on top)
+  // If newly uncompleted: place at the bottom of the incomplete section
+  let finalCompleted = completedTasks;
+  let finalUncompleted = uncompleted;
+
+  if (completed && targetTask) {
+    const otherCompleted = completedTasks.filter((t) => t.id !== subtaskId);
+    finalCompleted = [targetTask, ...otherCompleted];
+  } else if (!completed && targetTask) {
+    const otherUncompleted = uncompleted.filter((t) => t.id !== subtaskId);
+    finalUncompleted = [...otherUncompleted, targetTask];
+  }
+
+  const result = [...finalUncompleted, ...finalCompleted];
+
   const updatedData: DailySubtasksData = {
     ...prevData,
-    [layerId]: updatedTasks
+    [layerId]: result
   };
 
   saveAllDailySubtasks(updatedData);

@@ -890,15 +890,528 @@ export interface Card {
     - `"core:window:allow-inner-size"`
     - `"core:window:allow-scale-factor"`
     - `"core:window:allow-available-monitors"`
-    - `"core:window:allow-primary-monitor"`
+### 9.11 Task Checklist Dropdown Button Stability & Deadline Trail Overlap Resolution (`components/CompactView.tsx`)
 
+#### 1. Root Cause Analysis
+- **Problem**: When a layer had many subtasks, expanding the task checklist caused the `"TASKS"` dropdown pill button to shift upward into the project card. If the deadline trail was also expanded (`{N} ext ▲`), the trail points and connecting line overlapped right on top of the Tasks button and the task checklist.
+- **Underlying Mechanism**:
+  1. In `CompactView.tsx`, the active `GoalCard` was wrapped in `<div className="flex-1 flex flex-col justify-start min-h-0">`.
+  2. The parent layer `<section>` had an arbitrary `max-h-[480px] overflow-y-auto`.
+  3. When the tasks accordion opened with 4+ tasks, the total height of the section's children (Header ~32px + GoalCard ~185px with trail + Tasks button ~32px + DailySubtasksCard ~260px + padding) exceeded 480px.
+  4. Because `GoalCard`'s wrapper was set to `flex-1 min-h-0` (`flex-shrink: 1`), CSS flexbox compressed `GoalCard`'s wrapper by 50–80px to fit inside `max-h-[480px]`.
+  5. The Tasks toggle button had `mt-auto flex-shrink-0`, which caused it to be pulled upward to the bottom of the shrunken `GoalCard` box.
+  6. However, `GoalCard`'s internal content (timer, title, description, and expanded deadline trail) maintained its natural height and overflowed out of the squished card box, causing the deadline trail to directly collide with and overlap the Tasks button and the top of the task checklist.
 
+#### 2. Architecture & Layout Fixes
+1. **Unconstrained Card Height (`w-full flex-shrink-0`)**:
+   - Replaced `<div className="flex-1 flex flex-col justify-start min-h-0">` with `<div className="w-full flex-shrink-0">`.
+   - Guaranteed that `GoalCard` is strictly non-shrinkable in flexbox calculations and always maintains 100% of its content height in all states.
+2. **Stable Tasks Button Spacing (Removing `mt-auto`)**:
+   - Removed `mt-auto` from the Tasks button wrapper, replacing it with `pt-2.5 pb-0.5 flex-shrink-0`.
+   - Ensured the Tasks button is locked in natural document flow at a consistent 10px spacing below `GoalCard`'s bottom border, regardless of whether the checklist is opened or closed, or whether the deadline trail is expanded or collapsed.
+3. **Removed Artificial Section Ceiling (`max-h-[480px]`)**:
+   - Removed `max-h-[480px] overflow-y-auto custom-scrollbar` from `<section>`, changing it to `<section className={`flex flex-col flex-shrink-0 min-h-[142px] transition-all duration-200 relative ${themeConfig.styles.compactLayer}`}>`.
+   - Allowed layer cards to expand naturally to contain their active card and expanded checklist.
+   - Avoided nested layer-level scrollbars; the task items list in `DailySubtasksCard` already enforces its own clean `max-h-48 overflow-y-auto` (192px) limit for large task lists, while the outer `CompactView` (`flex-1 min-h-0 overflow-y-auto custom-scrollbar`) handles window-level scrolling smoothly.
+4. **Empty State Placeholder Resilience**:
+   - Updated the empty layer placeholder to `flex-shrink-0 w-full min-h-[64px]` to prevent flex squashing when no card is active.
 
+### 9.12 Expandable Task Textarea, Bulk Task Creation (Shift+Enter / Enter) & Left-Click Drag-and-Drop Reordering
 
+#### 1. Auto-Expanding Single-to-Multi-Line Textarea (`components/DailySubtasksCard.tsx`)
+- **Initial Form Factor**: Replaced the previous single-line `<input type="text">` with an auto-resizing `<textarea ref={textareaRef} rows={1}>`.
+- **Dynamic Growth Mechanics**:
+  - Starts at exactly `30px` height (`min-h-[30px]`), matching standard single-line textboxes.
+  - On content entry or newline insertion, a `useEffect` dynamically inspects `textarea.scrollHeight` and recalculates height (`Math.min(Math.max(scrollHeight, 30), 120)`), smoothly expanding the input up to `120px` as more lines are occupied.
+  - When height exceeds `120px`, internal scrolling activates smoothly via `overflow-y-auto custom-scrollbar`.
+  - Resets automatically back to initial `30px` single-line height upon task submission.
+- **Embedded Instructional Placeholder & Tooltip**:
+  - Placeholder: `"Add task(s)... (Shift+Enter for new line, Enter to add)"` in compact `placeholder:text-[11px] text-zinc-500`.
+  - Tooltip (`title`): `"Shift+Enter = new line/task. Enter or + Add = bulk create tasks."`.
 
+#### 2. Keyboard Shortcuts & Atomic Bulk Task Creation (`components/DailySubtasksCard.tsx`, `lib/dailySubtasks.ts`)
+- **`Shift + Enter` Shortcut**: Inserts a newline without submitting, marking/starting a new task on the subsequent line.
+- **`Enter` (without Shift) / `+ Add` Button**:
+  - Intercepts default form submission, splits text by newlines (`newText.split("\n")`), trims whitespace, and filters empty entries.
+  - Submits all non-empty lines in bulk to `onAddSubtask(textOrTexts)`.
+  - Dynamic button badge: displays `+ Add (${count})` when multiple lines are detected to visually confirm bulk batch creation.
+- **Storage Atomicity (`addBulkDailySubtasks`)**:
+  - Added `addBulkDailySubtasks(prevData, layerId, texts)` in `lib/dailySubtasks.ts`.
+  - Generates unique timestamped IDs and ISO `createdAt` timestamps for each task, commits all tasks in a single atomic array mutation, and writes once to `localStorage` (`saveAllDailySubtasks`).
 
+#### 3. Left Mouse Click & Drag Reordering (`components/DailySubtasksCard.tsx`, `lib/dailySubtasks.ts`, `components/CompactView.tsx`)
+- **Left-Click Drag Interaction**:
+  - Each task row has `draggable={true}` and `cursor-grab active:cursor-grabbing` for direct left-click drag and drop reordering.
+  - Added a visible 6-dot grip handle icon (`⠿`) on the far-left of each task item providing instant visual affordance.
+  - Prevented drag conflicts on buttons: set `draggable={false}` and `onDragStart={(e) => e.stopPropagation()}` on the completion checkbox and delete buttons.
+  - Drag-vs-click guard: `isDraggingRef` blocks accidental completion toggle when releasing mouse after dragging.
+- **Visual Drag Indicators**:
+  - Active dragged row: dims to `opacity-40 scale-[0.98]` with dashed emerald border (`border-dashed border-emerald-500/60`).
+  - Drop target line: renders an emerald drop indicator border (`border-t-2 border-t-emerald-400` or `border-b-2 border-b-emerald-400` depending on whether cursor is in top or bottom half of target).
+- **Order Persistence (`reorderDailySubtasks`)**:
+  - `onReorderSubtasks(reordered)` passes the reordered task list to `CompactView.tsx`.
+  - `reorderDailySubtasks(prevData, layerId, reorderedTasks)` in `lib/dailySubtasks.ts` updates the order in `DailySubtasksData[layerId]` and commits directly to `localStorage`, ensuring custom task prioritization persists across sessions.
 
+### 9.13 Ultra-Smooth Task Reordering, Shutdown Timer Pause, Cycle Resets & Compact View Quota-Based Layer Sorting
 
+#### 1. Ultra-Smooth Pointer Drag & Drop Reordering (`components/DailySubtasksCard.tsx`, `lib/dailySubtasks.ts`)
+- **Elimination of Glitchy Animations & Snap-Back**:
+  - Identified root cause of items snapping back: `lib/dailySubtasks.ts` (`getDailySubtasks`) and `DailySubtasksCard.tsx` had previously forced completed tasks to sort unconditionally by `completedAt` timestamp (`timeB - timeA`). As soon as any completed task was dragged, this hardcoded sort immediately reverted the item to its previous position.
+  - Removed all forced timestamp sorting; `getDailySubtasks` now returns the exact stored array sequence, preserving user-defined task priority 100%.
+  - Removed `animate-glide-down` and intrusive top indicator lines (`border-t-2 border-t-emerald-400`).
+- **Transform-Based Pointer Drag Architecture (Eliminating Chromium Drag-Cancel Sink-Back)**:
+  - Root cause analysis: In Chromium/WebKit, attempting to reorder or mutate DOM elements while an HTML5 drag (`draggable="true"`) is active causes Chromium's drag manager to instantly cancel the drag session and play the native OS "sink back" flyback animation to the original location.
+  - Solution: Replaced HTML5 drag entirely with pure pointer events (`onPointerDown`, `pointermove`, `pointerup`) combined with CSS `transform: translateY(...)` sliding:
+    - As you drag, the dragged card smoothly follows your cursor (`translateY(deltaY)`), elevated with `z-40`, dark elevation background, and soft emerald glow (`ring-1 ring-emerald-500/70 shadow-2xl`).
+    - Other cards in the checklist physically slide out of the way smoothly (`transition: transform 180ms cubic-bezier(0.2, 0, 0, 1)`) to open up the exact target slot where your card will land.
+    - Zero DOM mutations occur during the drag gesture, completely eliminating any possibility of browser drag-cancellation or sink-back animations.
+    - When you release the mouse, the reordered list commits directly to `onReorderSubtasks()` and persists permanently in `localStorage` via `reorderDailySubtasks()`.
+  - Action buttons (`checkbox` and `delete`) stop pointer propagation, allowing instant clicking without triggering drag.
 
+#### 2. Automatic Timer Pause on Shutdown (`lib/cardTimers.ts`, `app/page.tsx`)
+- **Shutdown Event Hooks**:
+  - Added `pauseAllCardTimers()` in `lib/cardTimers.ts`, which scans all running timers, commits exact elapsed seconds up to that millisecond, sets `isRunning: false`, and clears `lastStartedAt`.
+  - In `app/page.tsx`, hooked `pauseAllCardTimers()` to `beforeunload`, `pagehide`, and Tauri's native `onCloseRequested` event.
+- **Boot Sanitization**:
+  - In `loadCardTimers()`, any timer flagged `isRunning: true` upon widget startup (such as following an abrupt OS shutdown or power outage) is immediately sanitized to `isRunning: false` with `lastStartedAt = undefined`. This guarantees that offline hours when the computer is turned off are never erroneously counted.
 
+#### 3. New Period Cycle Timer Isolation (`lib/cardTimers.ts`, `lib/timeCommitment.ts`, `app/page.tsx`)
+- **Period Cycle Scoping**:
+  - All card timers are strictly partitioned by `periodKey` (`YYYY-MM-DD` for daily, `week_YYYY-MM-DD` for weekly, `month_YYYY-MM-01` for monthly).
+  - When a task timer is started in a new day, week, or month cycle, the corresponding `periodKey` is evaluated fresh. If no time has been tracked in the new cycle, the timer initializes at `0` seconds.
+  - Any timer from an older period key is automatically paused, preventing elapsed time leakage across cycle boundaries.
+
+#### 4. Compact View Layer Sorting: Met Quotas Move to Bottom (`components/CompactView.tsx`)
+- **Dynamic Quota Partitioning in Compact View**:
+  - In `CompactView.tsx`, layers are dynamically organized into `displayLayers`:
+    1. **Unmet Quota Layers**: Layers whose active card has not yet met its configured period target appear first, in their original relative sequence.
+    2. **Met Quota Layers**: Layers whose active card has reached its quota (`elapsedSeconds >= totalTargetSeconds`) automatically move to the bottom of the compact view.
+- **Canonical Expanded View Preservation & Daily Refresh**:
+  - The Expanded Kanban View preserves the user's permanent canonical layer order (`data.layers`) without modification.
+### 9.14 Adjust Time Logs: Start/Stop Interval Records, Number Box Constraints, and Live Active Session Adjustments
+
+#### 1. Project Card 3-Dot Dropdown Integration (`components/GoalCard.tsx`, `components/CompactView.tsx`, `components/ExpandedView.tsx`)
+- **"Adjust time logs" Option**: Added a dedicated menu action in the 3-dot (`⋮`) dropdown menu of project cards:
+  - **Visual Styling**: Displays an emerald clock/history icon alongside the label `"Adjust time logs"`.
+  - **Context-Aware Trigger**: Passes the selected `card` and its parent `layer` to open the time log adjustment modal.
+  - **Universal Support**: Wired through both **Compact View** (`CompactView.tsx`) and **Expanded Kanban View** (`ExpandedView.tsx`), allowing users to adjust logs from any view mode.
+
+#### 2. Adequately Sized Time Log Adjustment Modal (`components/AdjustTimeLogsModal.tsx`)
+- **Modal Window Dimensions & Aesthetics**:
+  - Sized at `max-w-xl` with `max-h-[88vh]`, semi-transparent backdrop blur (`bg-black/75 backdrop-blur-sm`), and animated scale-in.
+  - **Header**: Features the layer's colored indicator dot, layer title, task name, and close (`✕`) button.
+  - **Statistics Summary Bar**:
+    - Displays Total Time Logged across all sessions formatted cleanly (e.g. `2h 45m` or `45m 12s`).
+    - Displays Total Sessions count (e.g. `3 entries`).
+    - Includes a quick `+ Add Entry` action button to manually add historical sessions.
+  - **Empty State**: Friendly illustration and button to add the first session if no logs exist.
+
+#### 3. Separate Adjustable Number Boxes (`00:00 to 00:00`) with Strict Constraints (`components/AdjustTimeLogsModal.tsx`)
+- **Independent Hour & Minute Boxes**:
+  - Each timestamp is split into two distinct input boxes separated by a colon (`:`):
+    - **Hours Box**: Number input strictly constrained to `0`–`23`.
+    - **Minutes Box**: Number input strictly constrained to `0`–`59`.
+- **Constraint Enforcement & Auto-Padding**:
+  - Real-time clamping (`clampHour` and `clampMinute`) guarantees numbers cannot exceed `23` for hours or `59` for minutes.
+  - `onBlur` automatically formats entries with 2-digit zero-padding (`00` to `23`, `00` to `59`).
+- **Real-Time Duration Calculation**:
+  - As numbers are modified, the duration badge for each session updates live (e.g. `45m`, `1h 30m`), and the total duration summary automatically recalculates.
+
+#### 4. Active Session Start Time Editing & Inactive End Time (`components/AdjustTimeLogsModal.tsx`, `lib/cardTimers.ts`)
+- **Start Time Adjustable for Current Session**:
+  - When a task has an active running session, the start time hour and minute number boxes remain fully editable, allowing users to correct or backdate when they actually began working.
+- **End Time Field Inactive**:
+  - Since the task is actively running, the end time field is explicitly **disabled and inactive**:
+    - Rendered with dimmed opacity (`opacity-60 bg-zinc-950/60 border-zinc-800`), `cursor-not-allowed`, and `--:--` placeholders.
+    - Labeled with `(Locked while running)` notice and pulsating green `Active Now` badge.
+- **Live Active Duration**:
+  - The live duration dynamically ticks against `Date.now() - newStartTime`, showing real-time elapsed progress.
+### 9.15 Removal of Sticky Layer Title Strip in Compact View (`components/CompactView.tsx`)
+- **Issue**: In Compact View, each priority layer header had `sticky top-0 z-20 bg-inherit`, causing the layer header strip (`LAYER TITLE`, time commitment pill, goal count, and `+` button) to hover and stick over expanding task checklists when scrolling. This resulted in an awkward floating bar that overlapped checklist tasks, checkboxes, and text inputs.
+- **Resolution**: Removed `sticky top-0 z-20 bg-inherit` from the layer title container in `components/CompactView.tsx`. The header now resides in standard document flow (`flex items-center justify-between pb-1 mb-1.5 flex-shrink-0`), scrolling naturally with the layer content and never floating over or clipping task checklists.
+
+### 9.16 Automatic Move-Down for Completed Tasks with Buttery Smooth FLIP Glide Animation (`components/DailySubtasksCard.tsx`, `lib/dailySubtasks.ts`)
+- **Problem**: When marking a task as completed, the task remained static at its current index (e.g. at the very top of the list above pending tasks), failing to move down into the completed group.
+- **Automatic Partitioning & Storage Synchronization (`lib/dailySubtasks.ts`)**:
+  - `getDailySubtasks`: Dynamically partitions the task array so that all uncompleted tasks appear first, followed by completed tasks at the bottom.
+  - `toggleDailySubtask`: When a task is completed, it is positioned directly below all active uncompleted tasks (at the head of the completed section). When uncompleted, it returns to the uncompleted section above completed tasks.
+- **Smooth FLIP (First, Last, Invert, Play) Glide Animation (`components/DailySubtasksCard.tsx`)**:
+  - Implemented layout-aware FLIP animation measuring DOM `getBoundingClientRect().top` coordinates before and after state updates.
+  - **Celebration Grace Period**: Clicking a task checkbox immediately triggers the spring pop green checkmark and confetti burst with a snappy 140ms hold in place.
+  - **Snappy Glide Down**: At 140ms, the completed task glides snappily down over 240ms (`cubic-bezier(0.16, 1, 0.3, 1)`) while the uncompleted tasks below slide up quickly into position.
+  - **Reverse Glide Up**: Uncompleting a task smoothly glides it back up into the active incomplete section.
+  - **No Conflicts with Drag Reordering**: Pointer drag-and-drop reordering continues to operate with dedicated transform offsets without interference.
+
+### 9.17 Same-Level Deadline & Right-Aligned Button Wrapping (`components/DeadlineTrail.tsx`)
+- **Problem Fixed**:
+  - Previously, the action button cluster was wrapped in a separate rigid block or dropped entirely onto a second row underneath the deadline (`Deadline: Oct 9  3d overdue` on line 1, and all three buttons `Mark (✓)`, `Trail <count> ▼`, `⏱ Extend` dropped together onto line 2).
+  - When squeezed, button text had also previously broken into two vertical lines (e.g. `Mark` on line 1 and `(✓)` on line 2).
+- **Same-Level Layout & Right Alignment**:
+  - Re-architected both Compact View (`renderCompactSummaryRow`) and Expanded Kanban View deadline sections into a unified two-column row:
+    - **Left Column**: Contains the deadline label, formatted date, and overdue pill (`flex items-center gap-1.5 flex-shrink-0 pt-0.5`). Stays pinned to the top-left on row 1 and never moves down.
+    - **Right Column**: Contains the action buttons container (`flex items-center justify-end gap-1 flex-wrap flex-1 min-w-0`), which **starts on the exact same level/row as the deadline**, perfectly aligned to the right.
+- **Individual Button Wrapping on the Right**:
+  - The right button container enables `flex-wrap` with `justify-end`:
+    - When card width is sufficient, **all 3 buttons stay on the same level as the deadline** on row 1, right-aligned.
+    - When width is constrained, only the overflowing button(s) wrap to the next line, remaining right-aligned underneath the preceding buttons, while the other buttons remain on the same level as the deadline.
+  - Enforced `whitespace-nowrap` and `flex-shrink-0` across all buttons and their inner labels, ensuring button text like `Mark (✓)` never breaks vertically.
+
+### 9.18 Compact View Goal Completion & Automatic Transition to Expanded Kanban View (`app/page.tsx`)
+- **Workflow Rationale**: When a user marks their active goal as completed in Compact View (`viewMode === "compact"`), rather than having the system arbitrarily auto-assign the next active card or leaving the user on a blank card, completing the goal seamlessly opens the Expanded View.
+- **Implementation**:
+  - In `handleToggleComplete`:
+    - Flags `wasCompleted = true` when a goal transitions from incomplete to complete.
+    - Clears the layer's active focus (`nextActiveId = null`) so the user can choose their next priority card rather than having an arbitrary card forced onto them.
+    - Automatically invokes `setViewMode("expanded")` and `resizeForViewMode("expanded", masterConfig.expandedWidth, masterConfig.expandedHeight)` when `viewMode === "compact" && wasCompleted`.
+    - Transports the user directly into the full Kanban board where all remaining incomplete tasks across layers are visible with their `☆ Focus` button, ready for the user to pick their next focus.
+
+### 9.19 Build Fix: `GoalCardProps` Interface TypeScript Typing (`components/GoalCard.tsx`)
+- **Issue**: Running `npm run tauri build` failed at the `next build` type check with error `TS2322: Property 'compact' does not exist on type 'IntrinsicAttributes & GoalCardProps'` across `CompactView.tsx`, `ExpandedView.tsx`, and `GoalCard.tsx`.
+- **Fix**: Added `compact?: boolean;` to the `GoalCardProps` interface in `components/GoalCard.tsx`, properly typing the prop destructured by `GoalCard` and passed by both view components.
+
+### 9.20 Overdue Pill Natural Row Wrapping Below Deadline & Button Alignment (`components/DeadlineTrail.tsx`)
+- **Requirement**: In project cards, when the right-side button line wraps due to space constraints, allow the overdue pill (`[X d overdue]` or `[X d left]`) to wrap down to the second line as well, rather than being stubbornly pinned to line 1 and squeezing the action buttons.
+- **Implementation**:
+  - Re-structured the primary deadline header in `DeadlineTrail.tsx` (in both `renderCompactSummaryRow` and the expanded view row):
+    - Changed the left container to `flex items-center flex-wrap gap-1.5 flex-1 min-w-0 pt-0.5`.
+    - Wrapped `Deadline: [Date]` in its own `flex-shrink-0` inline container, followed immediately by the status pill.
+    - Set the right buttons group to `flex items-center justify-end gap-1 flex-wrap flex-shrink-0`.
+  - **Dynamic Wrapping Behavior**:
+    - When card width is spacious, line 1 contains `Deadline: [Date]`, the overdue pill, and all right-aligned action buttons.
+    - When width is constrained (e.g., standard 340px card width with 3 buttons on the right), the overdue pill cleanly wraps down onto line 2 directly under the deadline label, while any wrapped buttons remain right-aligned on line 2. Neither element clips or overlaps.
+
+### 9.21 Project Card Checklist Tie-in & Per-Card Subtasks Model (`lib/dailySubtasks.ts`, `components/CompactView.tsx`, `types/priorityMap.ts`)
+- **Requirement**: Tie the task checklist to individual project cards rather than entire layers. Previously, switching active cards within a layer showed the same shared checklist.
+- **Implementation**:
+  - **Storage & Retrieval (`lib/dailySubtasks.ts`)**:
+    - Updated `getDailySubtasks(data, primaryId, fallbackId?)` to look up subtasks by `cardId` first.
+    - If `data[cardId]` does not yet have subtasks and a `fallbackLayerId` is supplied, it gracefully checks legacy layer-level tasks, guaranteeing seamless backwards compatibility without losing previously created subtasks.
+  - **Compact View Integration (`components/CompactView.tsx`)**:
+    - Replaced `expandedLayerIds` with `expandedCardIds` (`Record<string, boolean>`).
+    - The task accordion toggle and task item count pill are dynamically linked to `activeCard.id`:
+      - Shows `completedSubtasksCount / cardSubtasks.length` specific to the active card.
+      - Adding, toggling, reordering, and deleting subtasks now directly targets `activeCard.id`.
+      - When switching active cards in a layer, the task checklist automatically switches to display the newly focused project card's tasks.
+    - If a layer has no active card set, the task drawer safely remains inactive.
+
+### 9.22 Permanent Physical Disk Persistence Engine (`src-tauri/src/lib.rs`, `lib/diskStorage.ts`, `lib/storage.ts`, `lib/dailySubtasks.ts`, `lib/cardTimers.ts`, `lib/dailyLog.ts`, `app/page.tsx`)
+- **Problem**: Project cards created in WebView2 `localStorage` could vanish after a PC restart or crash if Windows terminated the WebView2 process before its LevelDB/SQLite cache was flushed to disk.
+- **Architecture**:
+  - Implemented direct, physical atomic disk persistence via Tauri Rust IPC commands:
+    1. **Rust Backend (`src-tauri/src/lib.rs`)**:
+       - `save_disk_file(filename, content)`: Resolves the persistent application data directory (`%APPDATA%/com.madhavendra.taskmanagerwidget`), creates the directory if missing, writes to `<filename>.tmp`, and atomically renames the temporary file to `<filename>`, ensuring 0% file corruption risk even on sudden power-off.
+       - `load_disk_file(filename)`: Reads the file directly from `%APPDATA%/com.madhavendra.taskmanagerwidget/<filename>`.
+       - Registered handlers in `tauri::Builder::default().invoke_handler(...)`.
+    2. **Disk Storage Bridge (`lib/diskStorage.ts`)**:
+       - Exposes `saveToDisk(filename, content)` and `loadFromDisk(filename)` with automated fallback if executed in a standard browser environment.
+    3. **Universal Dual-Write Strategy**:
+       - `savePriorityMapData` -> writes to `localStorage` AND `saveToDisk("priority_map_data.json", ...)`.
+       - `saveMasterConfig` -> writes to `localStorage` AND `saveToDisk("master_config.json", ...)`.
+       - `saveAllDailySubtasks` -> writes to `localStorage` AND `saveToDisk("daily_subtasks.json", ...)`.
+       - `saveCardTimers` -> writes to `localStorage` AND `saveToDisk("card_timers.json", ...)`.
+       - `saveDailyLogCsv` -> writes to `localStorage` AND `saveToDisk("daily_log.csv", ...)`.
+       - `recordDeletedSubtask` -> writes to `localStorage` AND `saveToDisk("deleted_subtasks.json", ...)`.
+    4. **Robust Async Boot Hydration (`app/page.tsx`)**:
+       - On mount, immediately renders from `localStorage` for 0ms initial latency.
+       - Simultaneously triggers asynchronous disk loads (`loadPriorityMapDataAsync`, `loadMasterConfigAsync`, `loadCardTimersAsync`, `loadDailyLogCsvAsync`).
+       - If physical disk files exist, updates state and synchronizes to `localStorage`, guaranteeing that newly created cards, layers, and timers never vanish upon computer reboot.
+    5. **Metadata Preservation Fix (`lib/storage.ts`)**:
+       - `normalizePriorityMapData` and `validateAndParseImport` now rigorously preserve `created_at`, `completed_at`, `subtasks`, `hidden`, and custom time commitment configurations.
+
+### 9.23 Layer Visibility Control & Hide / Unhide Title Bar Action (`components/ExpandedView.tsx`, `components/CompactView.tsx`, `app/page.tsx`, `types/priorityMap.ts`)
+- **Requirement**: Provide a Hide button in the title bar of each layer in Expanded View. Clicking it should make the layer appear faded in Expanded View, while completely hiding that layer from Compact View.
+- **Implementation**:
+  - **Data Model (`types/priorityMap.ts`)**: Added `hidden?: boolean;` to the `Layer` interface.
+  - **Expanded View Title Bar Button (`components/ExpandedView.tsx`)**:
+    - Added a `Hide` / `Unhide` button in each layer's header row.
+    - When `layer.hidden` is `true`:
+      - Renders an `Unhide` button with an eye-open icon and amber styling (`bg-amber-950/40 text-amber-300 border-amber-700/60`).
+      - Displays a `Hidden from Compact` badge next to the layer card count.
+      - Applies faded styling to the entire layer section: `opacity-40 hover:opacity-85 border-dashed transition-all duration-200`.
+    - When `layer.hidden` is `false`:
+      - Renders a standard `Hide` button with eye-slash icon (`bg-zinc-800/80 text-zinc-300 hover:text-white`).
+  - **Compact View Exclusion (`components/CompactView.tsx`)**:
+    - Filtered visible layers: `const visibleLayers = layers.filter((l) => !l.hidden);`.
+    - Hidden layers are completely removed from Compact View rendering.
+  - **State & Persistence Handler (`app/page.tsx`)**:
+    - Added `handleToggleHideLayer(layerId)` which updates state and persists the change to physical disk.
+
+### 9.24 Card Completion Architecture: `Today (✓)` vs `Project (✓)` & In-Days Completion Text (`components/DeadlineTrail.tsx`, `components/CompactView.tsx`, `app/page.tsx`)
+- **Requirement**:
+  - In Compact View: Change the Mark button to `Today (✓)`. Clicking it should replace the deadline/overdue pill with a green `Completed` pill and move the card below uncompleted tasks.
+  - In Expanded View: Change the Mark button to `Project (✓)`. Clicking it should display the completed stamp, remove the deadline/overdue pill, and display simple text `Completed in X days`.
+- **Implementation**:
+  - **Compact View (`components/DeadlineTrail.tsx`, `components/CompactView.tsx`)**:
+    - Button text updated to `Today (✓)`.
+    - Clicking the button triggers `onToggleCompletedToday(card.id)`.
+    - When marked as completed for today (`isCompletedToday === true`):
+      - Replaces the deadline/overdue pill with a prominent green pill: `<span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium whitespace-nowrap bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Completed</span>`.
+      - Styles the `Today (✓)` button in active emerald theme (`bg-emerald-500/20 text-emerald-400 border-emerald-500/40`).
+      - In `CompactView.tsx`, `displayLayers` automatically positions layers completed today below all uncompleted layers.
+  - **Expanded View (`components/DeadlineTrail.tsx`, `components/GoalCard.tsx`)**:
+    - Button text updated to `Project (✓)`.
+    - Clicking the button marks project completion (`onToggleComplete(layer.id, card.id)`), stamping the card with the visual `COMPLETED` stamp.
+    - Sets `card.completed_at = new Date().toISOString()`.
+    - When `card.completed === true`:
+      - Removes the deadline and overdue pills entirely.
+      - Displays clean status text: `Completed in ${diffDays} day${diffDays === 1 ? "" : "s"}` calculated from card creation date to completion date.
+      - Styles the `Project (✓)` button in green emerald completed style.
+
+### 9.25 Standardizing Initial Card Width as Minimum Width (340px) (`lib/storage.ts`, `components/ExpandedView.tsx`)
+- **Requirement**: Adopt the current initial width (340px) as the permanent minimum width for project cards.
+- **Implementation**:
+  - In `lib/storage.ts`:
+    - Updated `DEFAULT_MASTER_CONFIG.cardMinWidth = 340`.
+    - Updated `DEFAULT_MASTER_CONFIG.cardMaxWidth = 340`.
+    - In `normalizeMasterConfig`, clamped `cardMinWidth: Math.max(340, Number(parsed.cardMinWidth) || 340)`.
+  - In `components/ExpandedView.tsx`:
+    - Set the card container wrapper style to `minWidth: `${Math.max(340, masterConfig.cardMinWidth || 340)}px`` and `maxWidth: `${Math.max(340, masterConfig.cardMaxWidth || 340)}px``, ensuring project cards never shrink below 340px.
+
+### 9.26 Uniform Separating Line Across All Project Cards at All Stages (`components/DeadlineTrail.tsx`)
+- **Requirement**: Display the consistent horizontal dividing line (`border-t border-zinc-800/60`) across all project cards at all stages, regardless of whether a deadline has been defined or not.
+- **Root Cause**:
+  - Project cards with deadlines rendered within a `<div className="mt-3 pt-2 border-t border-zinc-800/60">` container in Expanded View.
+  - Project cards without any deadline (`trail.length === 0`) returned `<div className="flex items-center justify-between gap-2 mt-2 flex-wrap">` lacking the `border-t border-zinc-800/60` styling. This resulted in cards without deadlines having floating `+ Add Deadline` and `Project (✓)` action buttons without the dividing separator.
+- **Implementation**:
+  - In `components/DeadlineTrail.tsx`, restructured the `trail.length === 0` rendering condition:
+    - In Compact View (`compact === true`): retains compact layout spacing with `flex items-center justify-between gap-2 mt-2 flex-wrap`.
+    - In Expanded View (`!compact`): wraps the bottom action row in `<div className="mt-3 pt-2 border-t border-zinc-800/60">` with matching `flex items-start justify-between gap-1.5 text-xs w-full` layout.
+    - Positioned `+ Add Deadline` and optional completion text (`Completed in X days` when `card.completed === true`) on the left, and aligned `Project (✓)` on the right.
+  - Guarantees visual uniformity across all project cards across all stages (active, focus, with deadline, no deadline, completed).
+
+### 9.27 Card Minimum Width in Compact View & Window Sizing Architecture (`components/GoalCard.tsx`, `components/CompactView.tsx`, `src-tauri/tauri.conf.json`, `lib/tauriBridge.ts`)
+- **Requirement**:
+  - Apply the initial card width (340px) as the minimum width for project cards in Compact View as well.
+  - Configure the window width with enough `min-width` so the complete project card (circular timer, title, deadline trail, and action buttons) is fully visible in Compact View without any horizontal clipping.
+- **Implementation**:
+  - In `components/GoalCard.tsx`:
+    - Added `cardMinWidth?: number` to `GoalCardProps`.
+    - Applied `minWidth: `${Math.max(340, cardMinWidth || 340)}px`` to the compact card wrapper (`cardContainerRef`).
+  - In `components/CompactView.tsx`:
+    - Enforced `minWidth: `${Math.max(340, masterConfig?.cardMinWidth || 340)}px`` on both the active card wrapper and the "No active focus set" placeholder.
+  - In `src-tauri/tauri.conf.json`:
+    - Updated window `"minWidth"` from `360` to `400`.
+  - In `lib/tauriBridge.ts`:
+    - Created `ensureMinWindowSize(minW = 400, minH = 220)`.
+    - Updated `positionTopRight()` to set `setMinSize(new LogicalSize(400, 220))` when positioning the window on the active monitor.
+    - Sized window to accommodate widget padding and borders (24px–32px), guaranteeing that the 340px card with all buttons and timers renders with zero clipping.
+
+### 9.28 Connected Layer Groups Architecture & Group Linking (`types/priorityMap.ts`, `lib/storage.ts`, `components/LayerModal.tsx`, `app/page.tsx`)
+- **Requirement**:
+  - In the "Edit Layers" option, provide an option to connect a layer to other layers.
+  - When creating or editing another layer, the connect option must show existing connected groups as grouped units instead of listing layers individually once they are connected.
+- **Implementation**:
+  - **Data Model (`types/priorityMap.ts`, `lib/storage.ts`)**:
+    - Added optional `groupId?: string;` property to the `Layer` interface.
+    - Updated `normalizePriorityData()` in `lib/storage.ts` to preserve `groupId` during data normalization and permanent disk storage operations.
+  - **Layer Modal UI (`components/LayerModal.tsx`)**:
+    - Updated `LayerModalProps` to receive `allLayers: Layer[]` and updated `onSaveLayer` signature with optional `groupId?: string | null`.
+    - Computed `existingGroups`: aggregated layers sharing the same `groupId` into options labeled `Group: [Layer 1] + [Layer 2]...`.
+    - Computed `individualLayers`: standalone layers not yet part of any group, displayed under `Connect with Individual Layer (Creates New Group)`.
+    - Added the "Connect Layer (Layer Group)" selection dropdown with clear options:
+      - `None (Standalone Layer)`
+      - `Group: [Title A] + [Title B]...` (joins existing group)
+      - `New Group with [Title C]` (creates a new group containing both layers)
+  - **Group Management in `app/page.tsx` (`handleSaveLayer`, `handleDeleteLayer`)**:
+    - Generates unique group IDs (`group_${Date.now()}`) when connecting with a standalone layer, setting the `groupId` on both layers.
+    - Assigns existing group IDs when joining an established group.
+    - Automatically cleans up single-member groups if layers are removed or deleted, resetting remaining layers to standalone status (`groupId: null`).
+
+### 9.29 Connected Layer Group Navigation & Expand Group View (`components/CompactView.tsx`, `components/ExpandedView.tsx`, `app/page.tsx`)
+- **Requirement**:
+  - Connected layers must display navigation arrows (`◀` before and `▶` after the layer title) to switch between the active layer to be used.
+  - Add an "Expand Group" button that allows viewing all layers in the connected group in Expanded View.
+- **Implementation**:
+  - **Compact View (`components/CompactView.tsx`)**:
+    - Groups layers sharing the same `groupId` into a single slot in `displaySlots`.
+    - Implemented `activeGroupLayerIds` state and `handleCycleGroupLayer(groupId, delta, groupLayers)` to navigate between connected layers.
+    - Rendered navigation arrows:
+      - `◀` button immediately before the layer title.
+      - `▶` button immediately after the layer title.
+      - Connected layer badge: `(1/N)` indicating the active index within the group.
+    - Added an `Expand Group` button calling `onExpandLayerGroup(groupId)`.
+  - **Expanded View (`components/ExpandedView.tsx`)**:
+    - Implemented `displayItems` combining standalone layers and connected groups.
+    - Supports both collapsed and expanded states per group (`collapsedGroupIds` state):
+      - **Collapsed State**: Renders the active layer with `◀` before title and `▶` after title, group counter badge `(1/N)`, and an `⤢ Expand Group` button.
+      - **Expanded State**: Renders all layers belonging to that group within a connected group wrapper with an animated accent indicator, group title banner, and a `⤡ Collapse Group` toggle.
+    - Connected `initialExpandedGroupId` prop from `app/page.tsx` so clicking "Expand Group" in Compact View opens Expanded View with that specific group pre-expanded.
+
+### 9.30 Drag-and-Drop Move Cursor Enforcement (`components/ExpandedView.tsx`, `components/GoalCard.tsx`, `app/page.tsx`)
+- **Requirement**: Fix the drag cursor changing to a white circle with red border and diagonal slash (`not-allowed`/`no-drop`) while attempting to move layers or project cards.
+- **Root Cause**:
+  - In HTML5 Drag and Drop within Chromium/Blink on Windows, any element under the cursor that does not handle `dragover` and `dragenter` by calling `e.preventDefault()` and setting `e.dataTransfer.dropEffect = "move"` causes the browser to reject drop readiness, immediately displaying the native system `no-drop` cursor (white circle with red border and diagonal slash).
+  - The outer scroll container in `ExpandedView`, the horizontal card row containers, empty card placeholders, layer headers, and root window shell wrappers lacked explicit `onDragOver` / `onDragEnter` prevention handlers.
+- **Implementation**:
+  - Added `onDragOver` and `onDragEnter` handlers with `e.preventDefault()` and `e.dataTransfer.dropEffect = "move"` on:
+    - Root `<main>` and frosted acrylic window shell in `app/page.tsx`.
+    - Dynamic content area wrapper in `app/page.tsx`.
+    - Scrollable layout container in `components/ExpandedView.tsx`.
+    - Each `<section>` layer element and layer draggable header row.
+    - Horizontal Kanban card row container and empty card placeholder.
+    - Card container wrappers and `GoalCard` components.
+  - In `ExpandedView.tsx`, enhanced `onDropOnCard` to check for `application/layer-id`, allowing layers dropped on any card surface to cleanly trigger `onReorderLayersByDrag`, completely eliminating drop rejection and the forbidden cursor across all drag operations.
+
+### 9.31 Expanded View Completion Pill: `Completed (✓)` in Green Text (`components/DeadlineTrail.tsx`)
+- **Requirement**: In Expanded View, the `Project (✓)` button/pill to mark completion should change to `Completed (✓)` in green text when the project is marked complete.
+- **Implementation**:
+  - In `components/DeadlineTrail.tsx`:
+    - Updated lines 488–498 (for project cards with no deadline) and lines 672–682 (for project cards with deadlines).
+    - When `card.completed === true`:
+      - Text displays `Completed (✓)`.
+      - Color class uses `text-emerald-400` with `bg-emerald-500/15 border-emerald-500/40 hover:bg-emerald-500/25`.
+    - When `card.completed === false`:
+      - Text displays `Project (✓)`.
+      - Color class uses `text-zinc-400 hover:text-zinc-200 bg-zinc-800/60 border-zinc-700/40`.
+
+### 9.32 Completed Project Cards: Removal of Deadline and Unified 'Completed on X in Y days' Text (`components/DeadlineTrail.tsx`)
+- **Requirement**:
+  - Remove the deadline label and date display on completed project cards.
+  - Replace the separate deadline and completion texts with a single unified sentence: `Completed on X in Y days`.
+- **Implementation**:
+  - In `components/DeadlineTrail.tsx`:
+    - Implemented `getCompletedSentenceInfo(card: Card)` calculating:
+      - `formattedDate`: formatted completion date from `card.completed_at` (or current timestamp fallback) via `formatDate(completedDate)`.
+      - `daysText`: duration between creation date (or initial deadline date) and completion date as `${diffDays} day${diffDays === 1 ? "" : "s"}`.
+    - When `card.completed === true`:
+      - Suppressed the `Deadline: [Date]` label and date.
+      - Suppressed the overdue / days left pill.
+      - Rendered the unified sentence: `Completed on ${formattedDate} in ${daysText}` with `text-[11px] text-zinc-400 font-medium` and `text-zinc-200 font-semibold` highlights on the date and duration.
+      - Hid the `Extend` button and visual extension accordion drawer on completed cards, keeping the bottom row focused cleanly on the completion sentence on the left and the `Completed (✓)` toggle on the right.
+    - When `card.completed === false`:
+      - The `Deadline: [Date]`, overdue pill, `Extend` button, and extension trail immediately reappear.
+
+### 9.33 Preserving Uniform Card Background and Border Colors on Completed Cards (`components/GoalCard.tsx`)
+- **Requirement**:
+  - Do not change the background or border colors of project cards when they are marked completed.
+- **Root Cause**:
+  - Previously, `GoalCard.tsx` applied a ternary conditional: `card.completed ? "bg-zinc-950/80 border-zinc-800/80" : "bg-zinc-900/85 ..."` in Expanded View and `bg-zinc-950/80` in Compact View.
+  - This darkened completed cards to a pitch-black shade, creating an unintended discolored/dimmed look compared to adjacent uncompleted cards.
+- **Implementation**:
+  - In `components/GoalCard.tsx`:
+    - In Expanded View: removed the `bg-zinc-950/80` override. Completed cards maintain the uniform `border-zinc-800/80 bg-zinc-900/85 hover:border-zinc-700/80` styling (and `bg-zinc-900/90` when active).
+    - In Compact View: removed the `bg-zinc-950/80` override. Completed cards maintain the standard `bg-zinc-900/50 border-zinc-800/80 hover:bg-zinc-900/80` styling (and `bg-zinc-900/90` when active).
+  - Completed status is exclusively conveyed by the visual `COMPLETED` stamp, the `Completed (✓)` emerald green button, and the `Completed on X in Y days` text, without altering card container colors.
+
+### 9.34 Option to Remove / Disable Completed Stamp Graphic (`types/priorityMap.ts`, `lib/storage.ts`, `components/MasterSettingsModal.tsx`, `components/GoalCard.tsx`)
+- **Requirement**: Provide an option to completely remove or disable the completed stamp graphic.
+- **Implementation**:
+  - **Data Model & Type System (`types/priorityMap.ts`)**:
+    - Added optional `enabled?: boolean;` flag to `CompletedStampConfig`.
+    - When `enabled === false` or `imageUrl` is empty, completed cards do not render any stamp graphic.
+  - **Storage & Normalization (`lib/storage.ts`)**:
+    - Updated `DEFAULT_MASTER_CONFIG.stamp` with `enabled: true`.
+    - Updated `normalizeMasterConfig()` to parse `enabled: parsed.stamp?.enabled !== undefined ? Boolean(parsed.stamp.enabled) : true` and preserve empty string `imageUrl` (`typeof parsed.stamp?.imageUrl === "string" ? parsed.stamp.imageUrl : DEFAULT_MASTER_CONFIG.stamp.imageUrl`).
+    - Changes persist across browser sessions and synchronize automatically to `master_config.json` on disk.
+  - **Settings Modal UI (`components/MasterSettingsModal.tsx`)**:
+    - **Master Stamp Toggle**: Added a top-level toggle switch in the "Completed Stamp" tab (`Show Completed Stamp on Cards`) with an active `ENABLED` / `REMOVED` badge to toggle the stamp on or off with a single click.
+    - **"None (No Stamp)" Preset**: Added a 4th preset card option alongside Classic Green, Gold Verified, and Crimson Red stamps. Featuring a slash/circle-off SVG icon, selecting "None" immediately clears the stamp graphic (`enabled: false, imageUrl: ""`) and highlights with a distinctive rose accent.
+    - **Quick Remove Action**: Added an inline `Remove Stamp` button next to the custom image URL field allowing users to quickly clear any active stamp graphic.
+    - **Live Stamp Preview**: Displays the card without any stamp graphic along with a subtle `No Stamp (Removed)` status badge when disabled, giving instant visual feedback.
+  - **Card Rendering Engine (`components/GoalCard.tsx`)**:
+    - Updated both Compact View (line ~412) and Expanded View (line ~554) to guard stamp rendering:
+      `{card.completed && stampConfig.enabled !== false && Boolean(stampConfig.imageUrl) && ( <img ... /> )}`
+    - When removed or disabled, completed project cards render cleanly without any stamp overlay, while still displaying the `Completed on X in Y days` duration sentence and `Completed (✓)` green badge.
+
+### 9.35 Single Source of Truth (SSOT) Architecture & Elimination of Ghost Subtask Variables (`types/priorityMap.ts`, `lib/storage.ts`, `app/page.tsx`, `components/CompactView.tsx`)
+- **Root Cause Analysis of Ghost "GoTranscript" Variable**:
+  - Previously, subtasks were saved in a detached secondary file (`daily_subtasks.json` / `DAILY_SUBTASKS_STORAGE_KEY`) outside the core `PriorityMapData` hierarchy.
+  - In earlier iterations, tasks had been keyed by `layerId` (`"high_priority"`). When subtasks were later intended to be per-card, `getDailySubtasks(data, primaryId, fallbackId?)` looked up `cardId` and, if empty, fell back to `secondaryId` (`layer.id`).
+  - As a result, when a card in "High Priority" had no tasks, it fell back to the orphaned `"high_priority"` key containing the legacy "GoTranscript" task.
+  - Furthermore, `toggleDailySubtask` and `deleteDailySubtask` attempted to mutate `prevData[cardId]` (which was empty), leaving the legacy `"high_priority"` array untouched. Users could neither check off nor delete "GoTranscript".
+  - When users created a new task, `data[cardId]` had 1 item, so the fallback ceased to trigger, causing "GoTranscript" to vanish. When that task was deleted, "GoTranscript" reappeared.
+- **Unified Single Source of Truth (SSOT) Implementation**:
+  - **Embedded `card.subtasks` Hierarchy**:
+    - The application now uses one single source of truth: `priority_map_data.json` (and `PriorityMapData` in memory).
+    - Every goal card directly owns its own subtasks in `card.subtasks: DailySubtask[]`.
+    - There is no detached secondary subtasks store, no separate lookup keys, and no fallback to `layer.id`.
+  - **Centralized Subtask Operations in `app/page.tsx`**:
+    - `handleAddSubtask(cardId, texts)`: Appends new `DailySubtask` items directly into `card.subtasks` within `data.layers`.
+    - `handleToggleSubtask(cardId, subtaskId)`: Toggles completion state in `card.subtasks`, maintaining uncompleted tasks on top and completed items at the bottom.
+    - `handleDeleteSubtask(cardId, subtaskId)`: Removes the subtask directly from `card.subtasks`.
+    - `handleReorderSubtasks(cardId, reorderedTasks)`: Updates `card.subtasks` order in place.
+    - All actions persist atomically to `priority_map_data.json` via `updateDataAndPersist`.
+  - **Cross-Layer Card Mobility**:
+    - Moving a card across layers (via drag-and-drop or the edit modal) simply removes the card object from `sourceLayer.cards` and appends it to `targetLayer.cards`.
+    - Since `subtasks` is an intrinsic property of the card object, all subtasks travel seamlessly with their parent card without any orphaned foreign keys.
+  - **Ghost Variable Purge on Startup**:
+    - On application boot in `app/page.tsx`, legacy detached files (`daily_subtasks.json` and `deleted_subtasks.json`) and localStorage keys (`task_manager_daily_subtasks_v1`, `task_manager_deleted_subtasks_v1`) are purged cleanly.
+
+### 9.36 Comprehensive Fix for Card Drag-and-Drop in Expanded View (`components/GoalCard.tsx`, `components/ExpandedView.tsx`, `app/page.tsx`)
+- **Problem Statement**:
+  - In Expanded View, users could not move cards around within layers or drag cards across layers.
+  - Attempting to drag cards often triggered text selection instead of element dragging or displayed a forbidden drop cursor.
+  - Even when drop operations were attempted, cards would immediately jump back to their original position or fail to move.
+- **Root Cause Analysis**:
+  1. **Card Container Text Selection & Lack of Drag Affordance (`components/GoalCard.tsx`)**:
+     - The expanded card container was set to `draggable` but lacked `select-none`, `cursor-grab`, and `active:cursor-grabbing`.
+     - When users clicked and dragged text (e.g. card title or description), the browser initiated text-selection drag instead of an HTML5 element drag, resulting in a forbidden drop cursor.
+     - Lacked a dedicated visual drag grip handle and lacked drop position detection (left vs. right).
+  2. **Card Sorting Override in Expanded View (`components/ExpandedView.tsx`)**:
+     - `renderLayerSection` previously computed:
+       ```tsx
+       if (layer.active_id) {
+         const activeCard = incompleteCards.find((c) => c.id === layer.active_id);
+         const rest = incompleteCards.filter((c) => c.id !== layer.active_id);
+         orderedIncomplete = activeCard ? [activeCard, ...rest] : incompleteCards;
+       }
+       ```
+     - Whenever the active card was moved to any other position, or non-active cards were rearranged, `renderLayerSection` unconditionally pulled `activeCard` back to index 0 on re-render. This instantly undid any user-initiated card reordering in the UI.
+  3. **Event Bubbling & Layer Drop Collision (`components/ExpandedView.tsx`, `components/GoalCard.tsx`)**:
+     - In `GoalCard.tsx`, `onDrop` lacked `e.stopPropagation()`. When a card was dropped, the event bubbled up to the card row and layer section's `handleLayerDrop`.
+     - In `ExpandedView.tsx`, `handleLayerDrop` and `onDropOnCard` checked `draggedLayerId`. If layer drag state was lingering or bubbling from card drops, card drops were misinterpreted as layer reorders (`onReorderLayersByDrag`).
+  4. **Off-by-One Insertion Index on Same-Layer Reordering (`app/page.tsx`)**:
+     - In `handleDropOnCard`, `remaining` filtered out `srcCardId`. If card A was at index 0 and dropped onto card B at index 1:
+       `targetIdx` of card B in `remaining` was 0.
+       `inserted.splice(0, 0, card)` inserted card A back at index 0. It was mathematically impossible to drag a card to the right of another card without coordinate position detection.
+  5. **Same-Layer Row Drops Rejected (`app/page.tsx`)**:
+     - `handleDropOnLayer` had `if (srcLayerId === targetLayerId) return;`. Dropping a card onto the row's empty space within the same layer did nothing.
+  6. **DataTransfer State Fallback Loss (`app/page.tsx`)**:
+     - `handleDropOnCard` and `handleDropOnLayer` relied exclusively on React state `draggedCardInfo`. If state was lost or reset during re-render, drops silently failed.
+- **Implementation & Solutions**:
+  1. **Visual Drag Affordance & Drag Handlers (`components/GoalCard.tsx`)**:
+     - Added `select-none cursor-grab active:cursor-grabbing` to the card container, preventing text selection drag.
+     - Added a dedicated 6-dots visual drag grip handle in the card header.
+     - Protected interactive elements (`button, input, textarea, a, select, [data-no-drag="true"]`) in `onDragStart` so clicks never trigger accidental card dragging.
+     - Added dynamic `dragSide` ('left' | 'right') detection in `onDragOver` with visual glow indicators (`border-l-indigo-400` / `border-r-indigo-400` ring) showing users exactly where the card will land.
+     - Added `e.stopPropagation()` on drop to prevent unwanted event bubbling to layer handlers.
+  2. **Direct Single-Source-of-Truth Display in Expanded View (`components/ExpandedView.tsx`)**:
+     - Replaced `orderedIncomplete` override with:
+       ```tsx
+       const incompleteCards = layer.cards.filter((c) => !c.completed);
+       const completedCards = layer.cards.filter((c) => c.completed);
+       const displayCards = [...incompleteCards, ...completedCards];
+       ```
+     - Expanded View now renders cards in their exact stored `layer.cards` order without phantom resets.
+     - Added `onDrop` handler with before/after position detection to the card wrapper div.
+     - Strict separation in `handleLayerDrop`: layer reordering is only executed if `application/layer-id` is present and `application/card-id` is absent.
+  3. **Robust Reordering Logic & State Fallbacks (`app/page.tsx`)**:
+     - Added MIME payloads `application/card-id` and `application/layer-id-source` on drag start alongside `text/plain`.
+     - In `handleDropOnCard`, added fallback extraction from `e.dataTransfer` if `draggedCardInfo` state was lost.
+     - Accurate insertion index: `const insertIdx = position === "after" ? targetIdx + 1 : targetIdx;`. Moving cards to either side of any card works reliably.
+     - Automatic active focus synchronization: moving a card to the 0th position sets it as active; moving an active card away from position 0 promotes the new first incomplete card to active focus.
+     - In `handleDropOnLayer`, dropping onto the same layer's row moves the card to the end of incomplete cards. Cross-layer drops cleanly transfer cards and maintain valid active focus in both source and target layers.
+### 9.37 Desktop Widget Drag & Drop Cursor Fix (Tauri `dragDropEnabled: false` & Pointer Engine)
+- **Root Cause**:
+  - In Tauri on Windows, WebView2 by default registers an OLE `IDropTarget` to intercept system file drops. As documented in Tauri CLI's schema: `"Disabling it (dragDropEnabled: false) is required to use HTML5 drag and drop on the frontend on Windows since we replace the drag drop handler of WebView2."` Because of this, standard HTML5 drag & drop in the desktop window was intercepted by WebView2, resulting in `DROPEFFECT_NONE` (Windows forbidden cursor: white circle with red border and diagonal line).
+  - By contrast, the task checklist (`DailySubtasksCard.tsx`) operated completely smoothly because it uses **pure Pointer Events** (`pointerdown`, `pointermove`, `pointerup`, `setPointerCapture`) and real-time collision detection (`document.elementFromPoint`), completely bypassing browser and OS drag handlers.
+- **Implementation & Fixes**:
+  1. **Tauri Configuration (`src-tauri/tauri.conf.json`)**:
+     - Added `"dragDropEnabled": false` to `app.windows[0]`, restoring full frontend control of drag events on Windows WebView2.
+  2. **Pure Pointer Drag Engine (`components/ExpandedView.tsx` & `components/GoalCard.tsx`)**:
+     - Adopted the robust architecture of `DailySubtasksCard.tsx`.
+     - In `GoalCard.tsx`, added `onPointerDown` to the drag grip handle and card header (`touch-none select-none`).
+     - Added `data-card-id` and `data-layer-id` DOM attributes to card elements for point detection.
+     - In `ExpandedView.tsx`, implemented a pointer drag engine that:
+       - Attaches global window listeners for `pointermove`, `pointerup`, and `pointercancel`.
+       - Enforces `document.body.style.cursor = 'grabbing'` during active drag, making the forbidden cursor physically impossible.
+       - Renders a floating ghost card badge following the pointer coordinates (`rotate(2deg) scale(1.04)` with title and layer color badge).
+       - Detects drop targets via `document.elementFromPoint(clientX, clientY)`, dynamically determining whether dropping onto another card (`left`/`right`) or onto an empty layer lane.
+       - Directly invokes `onDropOnCard` or `onDropOnLayer` with explicit `sourceInfo: { layerId, cardId }`.
+  3. **State Drop Handler Support (`app/page.tsx`)**:
+     - Updated `handleDropOnCard` and `handleDropOnLayer` to accept optional `sourceInfo` and null drag events.
+     - Seamlessly supports both pointer-driven card movements and fallback HTML5 drag events without data transfer loss.
+  4. **Verification & Clean Build**:
+     - Verified TypeScript compilation and production build (`npm run build`, exit code 0).
+     - Verified desktop Tauri compilation and package bundling (`tauri build`, exit code 0).
 

@@ -197,7 +197,7 @@ export async function positionTopRight(): Promise<void> {
     return;
   }
   try {
-    const { getCurrentWindow, currentMonitor, LogicalPosition } = await import("@tauri-apps/api/window");
+    const { getCurrentWindow, currentMonitor, LogicalPosition, LogicalSize } = await import("@tauri-apps/api/window");
     const currentWin = getCurrentWindow();
     const monitor = await currentMonitor();
     if (monitor && currentWin) {
@@ -209,10 +209,24 @@ export async function positionTopRight(): Promise<void> {
       const x = Math.max(monitorLeft + 20, Math.round(monitorLeft + monitorWidth - winWidth - 28));
       const y = Math.round(monitorTop + 28); // Clean top margin from top edge of PC screen
       await currentWin.setPosition(new LogicalPosition(x, y));
-      console.log(`[Tauri Bridge] Window positioned at top-right of active monitor: (${x}, ${y})`);
+      await currentWin.setMinSize(new LogicalSize(400, 220));
+      console.log(`[Tauri Bridge] Window positioned at top-right of active monitor: (${x}, ${y}) with min-width: 400px`);
     }
   } catch (err) {
     console.warn("Could not position window to top-right via Tauri:", err);
+  }
+}
+
+export async function ensureMinWindowSize(minW = 400, minH = 220): Promise<void> {
+  if (!isTauriEnvironment()) return;
+  try {
+    const { getCurrentWindow, LogicalSize } = await import("@tauri-apps/api/window");
+    const currentWin = getCurrentWindow();
+    if (currentWin && typeof currentWin.setMinSize === "function") {
+      await currentWin.setMinSize(new LogicalSize(minW, minH));
+    }
+  } catch (err) {
+    console.warn("Could not set window minSize via Tauri:", err);
   }
 }
 

@@ -5,6 +5,7 @@ import { parseTimeCommitment, formatTargetWithUnits } from "@/lib/timeCommitment
 
 interface LayerModalProps {
   layer: Layer | null; // null if creating, Layer if editing
+  allLayers: Layer[];
   isOpen: boolean;
   onClose: () => void;
   onSaveLayer: (
@@ -12,7 +13,8 @@ interface LayerModalProps {
     title: string,
     color: string,
     timeCommitment?: string,
-    timeCommitmentConfig?: TimeCommitmentConfig
+    timeCommitmentConfig?: TimeCommitmentConfig,
+    groupId?: string | null
   ) => void;
 }
 
@@ -29,6 +31,7 @@ const COLOR_PRESETS = [
 
 export const LayerModal: React.FC<LayerModalProps> = ({
   layer,
+  allLayers = [],
   isOpen,
   onClose,
   onSaveLayer
@@ -41,6 +44,27 @@ export const LayerModal: React.FC<LayerModalProps> = ({
     hours: 3,
     minutes: 0
   });
+  const [selectedGroupOption, setSelectedGroupOption] = useState<string>("none");
+
+  // Compute existing groups and standalone individual layers
+  const existingGroups = React.useMemo(() => {
+    const groupMap: Record<string, Layer[]> = {};
+    (allLayers || []).forEach((l) => {
+      if (l.groupId) {
+        if (!groupMap[l.groupId]) groupMap[l.groupId] = [];
+        groupMap[l.groupId].push(l);
+      }
+    });
+    return Object.entries(groupMap).map(([gid, members]) => ({
+      groupId: gid,
+      name: members.map((m) => m.title).join(" + "),
+      layers: members
+    }));
+  }, [allLayers]);
+
+  const individualLayers = React.useMemo(() => {
+    return (allLayers || []).filter((l) => !l.groupId && l.id !== layer?.id);
+  }, [allLayers, layer]);
 
   useEffect(() => {
     if (layer) {
@@ -56,6 +80,7 @@ export const LayerModal: React.FC<LayerModalProps> = ({
           minutes: parsed.minutes
         }
       );
+      setSelectedGroupOption(layer.groupId || "none");
     } else {
       setTitle("");
       setColor("#3b82f6");
@@ -65,6 +90,7 @@ export const LayerModal: React.FC<LayerModalProps> = ({
         hours: 3,
         minutes: 0
       });
+      setSelectedGroupOption("none");
     }
   }, [layer, isOpen]);
 
@@ -79,7 +105,8 @@ export const LayerModal: React.FC<LayerModalProps> = ({
       title.trim(),
       color,
       timeCommitment.trim() || undefined,
-      timeCommitmentConfig
+      timeCommitmentConfig,
+      selectedGroupOption
     );
     onClose();
   };
@@ -181,6 +208,53 @@ export const LayerModal: React.FC<LayerModalProps> = ({
                 setTimeCommitment(str);
               }}
             />
+          </div>
+
+          {/* Connected Layer Group Option */}
+          <div className="space-y-1.5 p-3 rounded-xl bg-zinc-950/70 border border-zinc-800">
+            <div className="flex items-center justify-between">
+              <label className="text-zinc-200 font-semibold text-xs flex items-center gap-1.5">
+                <svg className="w-3.5 h-3.5 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                </svg>
+                <span>Connect Layer (Layer Group)</span>
+              </label>
+              <span className="text-[10px] text-zinc-400 font-normal">Switchable group</span>
+            </div>
+
+            <select
+              value={selectedGroupOption}
+              onChange={(e) => setSelectedGroupOption(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 focus:border-indigo-500 focus:outline-none text-zinc-200 text-xs cursor-pointer"
+            >
+              <option value="none">None (Independent / Standalone)</option>
+
+              {/* Existing Groups */}
+              {existingGroups.length > 0 && (
+                <optgroup label="Existing Connected Groups">
+                  {existingGroups.map((g) => (
+                    <option key={g.groupId} value={g.groupId}>
+                      Group: {g.name} ({g.layers.length} layers)
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+
+              {/* Connect with individual layer to create a new group */}
+              {individualLayers.length > 0 && (
+                <optgroup label="Connect With Individual Layer (Creates New Group)">
+                  {individualLayers.map((l) => (
+                    <option key={l.id} value={`new_with_${l.id}`}>
+                      Connect with &quot;{l.title}&quot;
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+
+            <p className="text-[10px] text-zinc-400 leading-relaxed pt-0.5">
+              Connected layers share a compact slot with switcher arrows (◀ Title ▶) and can be expanded together in Expanded View.
+            </p>
           </div>
 
           {/* Preview */}
