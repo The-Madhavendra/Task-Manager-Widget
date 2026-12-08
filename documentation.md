@@ -1415,3 +1415,15 @@ export interface Card {
      - Verified TypeScript compilation and production build (`npm run build`, exit code 0).
      - Verified desktop Tauri compilation and package bundling (`tauri build`, exit code 0).
 
+### 9.38 GitHub Release Preparation, Root Installer Output & README
+- **Implemented**:
+  1. **Save Built `.exe` Directly to Project Folder (`scripts/copy-exe.mjs`, `package.json`)**:
+     - Added `scripts/copy-exe.mjs` to automatically copy the generated NSIS installer (`src-tauri/target/release/bundle/nsis/Task-Tracker-Widget_0.1.0_x64-setup.exe`) into the project root (`./Task-Tracker-Widget_0.1.0_x64-setup.exe`) whenever newer or missing.
+     - Wired `posttauri` and `tauri:build` scripts in `package.json` so running `npm run tauri build` automatically updates the `.exe` in the project folder itself.
+     - Updated `run commands.txt` to reference the project-root `.exe` path.
+  2. **Concise GitHub `README.md`**:
+     - Added a concise overview of the widget, direct repository link to [`Task-Tracker-Widget_0.1.0_x64-setup.exe`](./Task-Tracker-Widget_0.1.0_x64-setup.exe), embedded screenshots from `Screenshots/` (`Screenshot 2026-12-08 175957.png` and `Screenshot 2026-12-08 180015.png`), clear assurances covering 100% local/offline storage, Windows system tray integration, and startup autostart by default, plus short bullet-point features and build commands.
+  3. **Final Pass**:
+     - Added `"src-tauri/target/**"` to `globalIgnores` in `eslint.config.mjs` so `npm run lint` does not scan Rust/WebView build output artifacts.
+     - Audited source files for zero external network/telemetry calls and zero hardcoded user paths or secrets.
+

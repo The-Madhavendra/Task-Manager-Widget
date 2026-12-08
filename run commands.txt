@@ -8,5 +8,6 @@ When you're happy with the changes
 Build a new installer:
 npm run tauri build
 
-Then run the newly generated:
-src-tauri\target\release\bundle\nsis\Task-Tracker-Widget_0.1.0_x64-setup.exe
+Then run the newly generated installer saved in the project root:
+Task-Tracker-Widget_0.1.0_x64-setup.exe
+(Built source: src-tauri\target\release\bundle\nsis\Task-Tracker-Widget_0.1.0_x64-setup.exe)
